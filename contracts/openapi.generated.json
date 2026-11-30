@@ -1394,6 +1394,148 @@
         }
       }
     },
+    "/v1/conversations/{id}/background": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "GetBackgroundJobs",
+        "responses": {
+          "200": {
+            "description": "Background jobs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackgroundJobList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/conversations/{id}/background/{jobId}/stop": {
+      "parameters": [
+        {
+          "in": "path",
+          "name": "id",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        },
+        {
+          "in": "path",
+          "name": "jobId",
+          "required": true,
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "post": {
+        "operationId": "StopBackgroundJob",
+        "responses": {
+          "200": {
+            "description": "Stopped job",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BackgroundJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/conversations/{id}/entries": {
       "parameters": [
         {
@@ -2175,6 +2317,26 @@
           "off"
         ]
       },
+      "StorageInfo": {
+        "type": "object",
+        "properties": {
+          "dataDirectory": {
+            "type": "string"
+          },
+          "conversations": {
+            "type": "string"
+          },
+          "workspace": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "dataDirectory",
+          "conversations",
+          "workspace"
+        ],
+        "additionalProperties": false
+      },
       "ServerInfo": {
         "type": "object",
         "properties": {
@@ -2231,6 +2393,9 @@
               "model_missing",
               "worker_missing"
             ]
+          },
+          "storage": {
+            "$ref": "#/components/schemas/StorageInfo"
           }
         },
         "required": [
@@ -3193,6 +3358,118 @@
         ],
         "additionalProperties": false
       },
+      "BackgroundJob": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+          },
+          "conversationId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160
+          },
+          "label": {
+            "type": "string"
+          },
+          "command": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "pattern": "^(exit|monitor)$"
+          },
+          "status": {
+            "type": "string",
+            "pattern": "^(running|exited|stopped|timed_out|output_limit|failed)$"
+          },
+          "pid": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "startedAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "deadlineAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "endedAt": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "exitCode": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "signal": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "events": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "droppedEvents": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "output": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "conversationId",
+          "label",
+          "command",
+          "cwd",
+          "mode",
+          "status",
+          "startedAt",
+          "events",
+          "droppedEvents",
+          "output"
+        ],
+        "additionalProperties": false
+      },
+      "BackgroundJobList": {
+        "type": "object",
+        "properties": {
+          "jobs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/BackgroundJob"
+            }
+          }
+        },
+        "required": [
+          "jobs"
+        ],
+        "additionalProperties": false
+      },
       "ToolOutput": {
         "type": "object",
         "properties": {
@@ -3311,6 +3588,56 @@
         ],
         "additionalProperties": false
       },
+      "ContextBreakdown": {
+        "type": "object",
+        "properties": {
+          "systemPrompt": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "projectInstructions": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "skills": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "toolDefinitions": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "userMessages": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "assistantMessages": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "toolResults": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "systemPrompt",
+          "projectInstructions",
+          "skills",
+          "toolDefinitions",
+          "userMessages",
+          "assistantMessages",
+          "toolResults"
+        ],
+        "additionalProperties": false
+      },
       "ContextUsage": {
         "type": "object",
         "properties": {
@@ -3323,6 +3650,12 @@
             "type": "integer",
             "exclusiveMinimum": 0,
             "maximum": 9007199254740991
+          },
+          "breakdown": {
+            "$ref": "#/components/schemas/ContextBreakdown"
+          },
+          "estimated": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -3374,6 +3707,37 @@
         ],
         "additionalProperties": false
       },
+      "QueuedBackground": {
+        "type": "object",
+        "properties": {
+          "jobId": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "notice": {
+            "type": "string",
+            "enum": [
+              "output",
+              "exit"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "exit",
+              "monitor"
+            ]
+          }
+        },
+        "required": [
+          "jobId",
+          "label",
+          "notice"
+        ],
+        "additionalProperties": false
+      },
       "QueuedMessage": {
         "type": "object",
         "properties": {
@@ -3396,6 +3760,9 @@
               "followUp",
               "steer"
             ]
+          },
+          "background": {
+            "$ref": "#/components/schemas/QueuedBackground"
           }
         },
         "required": [

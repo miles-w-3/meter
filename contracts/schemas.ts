@@ -11,6 +11,9 @@ export const searchProvider = z.enum(["brave", "exa", "firecrawl"]).meta({ id: "
 export const diffLayout = z.enum(["split", "unified"]).meta({ id: "DiffLayout" });
 export const diffInline = z.enum(["words", "characters", "off"]).meta({ id: "DiffInline" });
 
+const storageInfo = z.object({
+  dataDirectory: z.string(), conversations: z.string(), workspace: z.string(),
+}).meta({ id: "StorageInfo" });
 export const serverInfo = z.object({
   id: z.uuid(), protocol: z.literal("v1"), ready: z.literal(true),
   capabilities: z.array(z.string()), provider: z.string(),
@@ -18,6 +21,7 @@ export const serverInfo = z.object({
   agentPath: z.string().optional(), agentPathSource: z.string().optional(),
   generation: z.uuid().optional(), transport: z.enum(["unix", "tcp"]).optional(),
   dictation: z.enum(["ready", "model_missing", "worker_missing"]).optional(),
+  storage: storageInfo.optional(),
 }).meta({ id: "ServerInfo" });
 export const modelRef = z.strictObject({ provider: opaque, modelId: opaque }).meta({ id: "ModelRef" });
 export const defaultSettings = z.strictObject({ model: modelRef.nullable(), thinkingLevel: thinkingLevel.nullable() }).meta({ id: "DefaultSettings" });
@@ -135,15 +139,36 @@ export const entry = z.object({
   tokens: z.number().int().nonnegative().optional(), added: z.number().int().nonnegative().optional(),
   removed: z.number().int().nonnegative().optional(), outputClipped: z.boolean().optional(),
 }).meta({ id: "Entry" });
+export const backgroundJob = z.object({
+  id: z.uuid(), conversationId: opaque, label: z.string(), command: z.string(), cwd: z.string(),
+  mode: z.string().regex(/^(exit|monitor)$/), status: z.string().regex(/^(running|exited|stopped|timed_out|output_limit|failed)$/),
+  pid: z.number().int().optional(), startedAt: z.number().int(), deadlineAt: z.number().int().optional(), endedAt: z.number().int().optional(),
+  exitCode: z.number().int().nullable().optional(), signal: z.string().nullable().optional(),
+  events: z.number().int().nonnegative(), droppedEvents: z.number().int().nonnegative(), output: z.string(),
+}).meta({ id: "BackgroundJob" });
+export const backgroundJobList = z.object({ jobs: z.array(backgroundJob) }).meta({ id: "BackgroundJobList" });
 const toolOutput = z.object({ text: z.string() }).meta({ id: "ToolOutput" });
 const entryImages = z.object({ images: z.array(imageAttachment) }).meta({ id: "EntryImages" });
 export const page = z.object({ entries: z.array(entry), before: opaque.optional() }).meta({ id: "HistoryPage" });
 export const historyBranch = z.object({ conversationId: opaque, parentConversationId: opaque.optional(), at: opaque.optional() }).meta({ id: "HistoryBranch" });
 export const historyTree = z.object({ rootConversationId: opaque, branches: z.array(historyBranch) }).meta({ id: "HistoryTree" });
 export const historicalPath = z.object({ entries: z.array(entry), before: opaque.optional(), contextTokens: z.number().int().nonnegative() }).meta({ id: "HistoricalPath" });
-export const contextUsage = z.object({ tokens: z.number().int().nonnegative(), window: z.number().int().positive() }).meta({ id: "ContextUsage" });
+export const contextBreakdown = z.object({
+  systemPrompt: z.number().int().nonnegative(),
+  projectInstructions: z.number().int().nonnegative(),
+  skills: z.number().int().nonnegative(),
+  toolDefinitions: z.number().int().nonnegative(),
+  userMessages: z.number().int().nonnegative(),
+  assistantMessages: z.number().int().nonnegative(),
+  toolResults: z.number().int().nonnegative(),
+}).meta({ id: "ContextBreakdown" });
+export const contextUsage = z.object({
+  tokens: z.number().int().nonnegative(), window: z.number().int().positive(),
+  breakdown: contextBreakdown.optional(), estimated: z.boolean().optional(),
+}).meta({ id: "ContextUsage" });
 const liveTool = z.object({ callId: z.string().optional(), taskId: opaque.optional(), entryId: opaque.optional(), name: z.string(), status: z.string(), startedAt: z.number().int().nonnegative().optional(), output: z.string().optional(), target: z.string().optional(), command: z.string().optional() }).meta({ id: "LiveTool" });
-export const queuedMessage = z.object({ id: opaque, text: z.string(), images: z.number().int().nonnegative(), mode: z.enum(["followUp", "steer"]) }).meta({ id: "QueuedMessage" });
+export const queuedBackground = z.object({ jobId: z.string(), label: z.string(), notice: z.enum(["output", "exit"]), mode: z.enum(["exit", "monitor"]).optional() }).meta({ id: "QueuedBackground" });
+export const queuedMessage = z.object({ id: opaque, text: z.string(), images: z.number().int().nonnegative(), mode: z.enum(["followUp", "steer"]), background: queuedBackground.optional() }).meta({ id: "QueuedMessage" });
 export const view = z.object({
   conversationId: opaque, status: z.enum(["idle", "running", "failed"]),
   partial: z.string().nullable(), partialBlocks: z.array(transcriptBlock).optional(), failure: z.string().optional(),

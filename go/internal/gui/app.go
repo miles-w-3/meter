@@ -29,6 +29,7 @@ var appIcon []byte
 var menuIcon []byte
 
 type pane struct {
+	screenWatch        screenWatchState
 	backgroundExpanded bool
 	backgroundDetail   string
 	backgroundJobs     []client.BackgroundJob
@@ -348,6 +349,7 @@ func (a *app) syncPanes() {
 				a.panes[node.Id] = p
 			}
 			p.transcriptImages = nil
+			a.stopScreenWatch(p, "")
 			if p.cancel != nil {
 				p.cancel()
 			}
@@ -424,6 +426,7 @@ func (a *app) syncPanes() {
 			if a.tree != nil && a.tree.pane == id {
 				a.tree = nil
 			}
+			a.stopScreenWatch(p, "")
 			if p.cancel != nil {
 				p.cancel()
 			}

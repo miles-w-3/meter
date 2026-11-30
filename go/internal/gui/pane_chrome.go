@@ -40,6 +40,11 @@ func (a *app) paneHeader(c *ui.Context, tab *protocol.LayoutTab, node protocol.L
 					text(c, title, 13, titleColor).Grow(1).MinWidth(0).SingleLine().Tooltip(title)
 				})
 				if node.ConversationId != nil {
+					if node.TreePosition == nil {
+						if p := a.panes[node.Id]; p != nil {
+							a.screenWatchButton(c, node.Id, p)
+						}
+					}
 					label := "Hide thinking traces"
 					if a.hideThinking {
 						label = "Show thinking traces"

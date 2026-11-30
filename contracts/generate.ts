@@ -82,6 +82,8 @@ const spec = {
     "/v1/conversations/{id}/title": { parameters: [id], put: operation("RenameConversation", "ProjectRenameInput", "200", "Conversation") },
     "/v1/conversations/{id}/cwd": { parameters: [id], put: operation("SetConversationCwd", "CwdInput", "200", "Conversation") },
     "/v1/conversations/{id}/model": { parameters: [id], put: operation("SetConversationModel", "SelectionChange", "200", "Conversation") },
+    "/v1/conversations/{id}/background": { parameters: [id], get: { operationId: "GetBackgroundJobs", responses: { "200": response("Background jobs", "BackgroundJobList"), ...failures } } },
+    "/v1/conversations/{id}/background/{jobId}/stop": { parameters: [id, { ...id, name: "jobId" }], post: { operationId: "StopBackgroundJob", responses: { "200": response("Stopped job", "BackgroundJob"), ...failures } } },
     "/v1/conversations/{id}/entries": { parameters: [id], get: {
       operationId: "GetEntries",
       parameters: [{ in: "query", name: "before", schema: { type: "string" } }],

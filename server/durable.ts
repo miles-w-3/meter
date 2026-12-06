@@ -395,6 +395,32 @@ export async function recallQueued(conversation: Conversation, submission: strin
   }, context);
 }
 
+export async function deleteQueuedMonitor(conversation: Conversation, submission: string) {
+  return conversation.commit(async (tx) => {
+    const inbox = await tx.doc(InboxDoc, conversation.id);
+    const target = inbox.items.find((item) => String(item.id) === submission);
+    const targetData = target?.entry?.kind === "meter.background" &&
+      target.entry.data && typeof target.entry.data === "object" && !Array.isArray(target.entry.data)
+      ? target.entry.data as Record<string, unknown>
+      : undefined;
+    const jobId = typeof targetData?.jobId === "string" ? targetData.jobId : undefined;
+    if (jobId === undefined || targetData?.mode !== "monitor") return 0;
+    let removed = 0;
+    for (let i = inbox.items.length - 1; i >= 0; i--) {
+      const item = inbox.items[i];
+      const data = item.entry?.kind === "meter.background" &&
+        item.entry.data && typeof item.entry.data === "object" && !Array.isArray(item.entry.data)
+        ? item.entry.data as Record<string, unknown>
+        : undefined;
+      if (data?.jobId !== jobId || data.mode !== "monitor") continue;
+      inbox.items.splice(i, 1);
+      tx.settleSubmission(item.id, { status: "unanswered", reason: "deleted_by_user" });
+      removed++;
+    }
+    return removed;
+  }, context);
+}
+
 export async function steerQueued(conversation: Conversation, submission: string) {
   return conversation.commit(async (tx) => {
     const live = await tx.doc(LiveDoc, conversation.id);

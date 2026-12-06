@@ -70,7 +70,7 @@ export class BackgroundJobs {
     const mode = input.mode ?? "exit";
     if (mode !== "exit" && mode !== "monitor") throw new Error("Invalid background mode");
     const timeoutMs = input.timeoutMs ?? (mode === "monitor" ? 300_000 : undefined);
-    if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs < 1000 || timeoutMs > 1_800_000)) throw new Error("Timeout must be between 1 second and 30 minutes");
+    if (timeoutMs !== undefined && (!Number.isFinite(timeoutMs) || timeoutMs < 1000 || timeoutMs > 7_200_000)) throw new Error("Timeout must be between 1 second and 2 hours");
     const job: BackgroundJob = { id: randomUUID(), conversationId: input.conversationId, label: input.label.trim() || input.command.trim().slice(0, 60), command: input.command, cwd: input.cwd, mode, status: "running", startedAt: Date.now(), events: 0, droppedEvents: 0, output: "" };
     const env = { ...process.env };
     // Match Meter's shell-tool credential isolation.

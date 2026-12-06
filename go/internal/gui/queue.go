@@ -77,23 +77,32 @@ func queuedMessages(c *ui.Context, a *app, p *pane, conversation string) {
 					if len(group.items) > 1 {
 						label += fmt.Sprintf(" · %d batches", len(group.items))
 					}
-					button := ui.ButtonBase(c.Key("expand")).Label("Toggle " + label).FillWidth().MinHeight(24).AlignItems(ui.Center).Radius(5)
-					if button.Hovered() {
-						button.Background(highlight)
-					}
-					button.Children(func() {
-						glyph := "›"
-						if p.queueExpanded[queued.Id] {
-							glyph = "⌄"
+					ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+						button := ui.ButtonBase(c.Key("expand")).Label("Toggle " + label).Grow(1).MinWidth(0).MinHeight(24).AlignItems(ui.Center).Radius(5)
+						if button.Hovered() {
+							button.Background(highlight)
 						}
-						text(c, glyph+"  "+label, 11, muted).Grow(1).MinWidth(0).SingleLine()
+						button.Children(func() {
+							glyph := "›"
+							if p.queueExpanded[queued.Id] {
+								glyph = "⌄"
+							}
+							text(c, glyph+"  "+label, 11, muted).Grow(1).MinWidth(0).SingleLine()
+						})
+						if button.Clicked() {
+							if p.queueExpanded == nil {
+								p.queueExpanded = make(map[string]bool)
+							}
+							p.queueExpanded[queued.Id] = !p.queueExpanded[queued.Id]
+						}
+						if background.Mode != nil && *background.Mode == "monitor" {
+							remove := ui.ButtonBase(c).Label("Delete queued monitor messages").Tooltip("Delete queued messages from this monitor").Size(26, 26).Shrink(0).Radius(5).Background(highlight).Center().Disabled(!p.connected || p.queuePending != "")
+							remove.Children(func() { text(c, "×", 16, ink) })
+							if remove.Clicked() {
+								a.deleteQueuedMonitor(p, conversation, queued)
+							}
+						}
 					})
-					if button.Clicked() {
-						if p.queueExpanded == nil {
-							p.queueExpanded = make(map[string]bool)
-						}
-						p.queueExpanded[queued.Id] = !p.queueExpanded[queued.Id]
-					}
 					if p.queueExpanded[queued.Id] {
 						limit := min(len(group.items), 6)
 						for _, item := range group.items[:limit] {
@@ -155,6 +164,28 @@ func queuedMessages(c *ui.Context, a *app, p *pane, conversation string) {
 			})
 		}
 	})
+}
+
+func (a *app) deleteQueuedMonitor(p *pane, conversation string, queued protocol.QueuedMessage) {
+	if p.queuePending != "" || !p.connected || queued.Background == nil || queued.Background.Mode == nil || *queued.Background.Mode != "monitor" {
+		return
+	}
+	p.queuePending = queued.Id
+	go func() {
+		err := a.api.DeleteQueuedMonitor(a.ctx, conversation, queued.Id)
+		if err != nil && client.Uncertain(err) {
+			err = a.api.DeleteQueuedMonitor(a.ctx, conversation, queued.Id)
+		}
+		a.update(func() {
+			p.queuePending = ""
+			if err != nil {
+				p.notice = err.Error()
+				return
+			}
+			delete(p.queueExpanded, queued.Id)
+			p.notice = ""
+		})
+	}()
 }
 
 func (a *app) recallQueued(p *pane, conversation string, queued protocol.QueuedMessage, clearDraft bool) {

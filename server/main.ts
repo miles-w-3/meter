@@ -16,7 +16,7 @@ import { WebSocket, WebSocketServer } from "ws";
 import type * as wire from "../contracts/schemas.ts";
 import { abortInput, conversationFrame, createInput, cwdInput, defaultSettings, forkInput, layout, projectInput, projectRenameInput, providerSessions, providerSetting, selectionChange, submitInput, toolSettingsChange } from "../contracts/schemas.ts";
 import type { z, ZodType } from "zod";
-import { abortTarget, admit, completedFork, contextBreakdown, contextTokens, entryDiffs, entryText, entryImages, entryUserMessage, EntryProjections, forkAndAdmit, FrameEncoder, historyCursor, maxFrameBytes, NavigationBusy, openHarness, project, projectEntries, RequestConflict, steerQueued, recallQueued } from "./durable.ts";
+import { abortTarget, admit, completedFork, contextBreakdown, contextTokens, deleteQueuedMonitor, entryDiffs, entryText, entryImages, entryUserMessage, EntryProjections, forkAndAdmit, FrameEncoder, historyCursor, maxFrameBytes, NavigationBusy, openHarness, project, projectEntries, RequestConflict, steerQueued, recallQueued } from "./durable.ts";
 import type { Provider } from "./durable.ts";
 
 import { WebSearch } from "./tools/web-search.ts";
@@ -645,6 +645,12 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     const result = page.items.find((entry) => entry.id === id && entry.model?.some((message) => message.role === "toolResult"));
     if (!result) throw new Problem(404, "not_found", "Tool result not found");
     return reply(res, 200, entryDiffs(result));
+  }
+  const queuedDelete = url.pathname.match(/^\/v1\/conversations\/([1-9][0-9]*)\/queue\/([1-9][0-9]*)$/);
+  if (queuedDelete && req.method === "DELETE") {
+    const conversation = await conversationFor(queuedDelete[1]);
+    await control(queuedDelete[1], () => deleteQueuedMonitor(conversation, queuedDelete[2]));
+    return reply(res, 204);
   }
   const queued = url.pathname.match(/^\/v1\/conversations\/([1-9][0-9]*)\/queue\/([1-9][0-9]*)\/(steer|recall)$/);
   if (queued && req.method === "POST") {

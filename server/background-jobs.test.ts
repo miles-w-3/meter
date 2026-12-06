@@ -64,6 +64,16 @@ test("stderr is retained but does not produce monitor events", async () => {
   } finally { await jobs.dispose(); }
 });
 
+test("monitor timeout accepts two hours and rejects anything longer", async () => {
+  const jobs = new BackgroundJobs();
+  try {
+    const job = jobs.start({ conversationId: "one", label: "long", command: "sleep 30", cwd: process.cwd(), mode: "monitor", timeoutMs: 7_200_000 });
+    assert.equal(job.deadlineAt, job.startedAt + 7_200_000);
+    assert.throws(() => jobs.start({ conversationId: "one", label: "too-long", command: "sleep 30", cwd: process.cwd(), mode: "monitor", timeoutMs: 7_200_001 }), /2 hours/);
+    await jobs.stop("one", job.id);
+  } finally { await jobs.dispose(); }
+});
+
 test("deadline stops a command and reports timed_out", async () => {
   const notices: BackgroundNotice[] = [];
   const jobs = new BackgroundJobs(n => notices.push(n));

@@ -6,7 +6,7 @@ const runParams = z.strictObject({
   command: z.string().trim().min(1).max(16_000),
   label: z.string().trim().max(120).optional(),
   mode: z.enum(["exit", "monitor"]).optional(),
-  timeoutSeconds: z.number().min(1).max(1800).optional(),
+  timeoutSeconds: z.number().min(1).max(7200).optional(),
 });
 const idParams = z.strictObject({ id: z.string().uuid() });
 function schema(value: z.ZodType) { const result = z.toJSONSchema(value); delete result.$schema; return result; }
@@ -15,7 +15,7 @@ const output = (text: string, isError = false) => ({ isError, output: [{ type: "
 export function backgroundTools(jobs: BackgroundJobs) {
   const run = defineTool({
     name: "bg_run", replay: "unsafe",
-    description: "Run a foreground shell command in the background. Default mode 'exit' notifies you when the command finishes; mode 'monitor' delivers stdout lines as events while it runs. Monitor defaults to 5 minutes and stops after 60 event batches; noisy bursts may drop lines and report the count. Print only meaningful events. Return to other work rather than polling. Jobs belong to the conversation and stop when the Meter daemon shuts down. Do not use nohup, setsid, or a trailing &.",
+    description: "Run a foreground shell command in the background. Default mode 'exit' notifies you when the command finishes; mode 'monitor' delivers stdout lines as events while it runs. Monitor defaults to 5 minutes, supports an explicit timeout up to 2 hours, and stops after 60 event batches; noisy bursts may drop lines and report the count. Print only meaningful events. Return to other work rather than polling. Jobs belong to the conversation and stop when the Meter daemon shuts down. Do not use nohup, setsid, or a trailing &.",
     parameters: schema(runParams),
     execute: async (args, api, context) => {
       try {

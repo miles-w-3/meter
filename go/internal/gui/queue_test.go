@@ -96,6 +96,9 @@ func TestGroupBackgroundQueuePreservesOrderAndUserControls(t *testing.T) {
 	if _, found := driver.Find("Steer queued message"); !found {
 		t.Fatal("user follow-up controls missing")
 	}
+	if _, found := driver.Find("Delete queued monitor messages"); !found {
+		t.Fatal("monitor delete control missing")
+	}
 	// The event-only view must not expose controls for editing user messages.
 	eventsOnly := items[:2]
 	p.state.Current.Queued = &eventsOnly

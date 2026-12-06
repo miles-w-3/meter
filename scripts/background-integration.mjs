@@ -69,10 +69,13 @@ try {
   await assert.rejects(request(`${busyBase}/queue/${event.id}/recall`, 'POST'), /409/);
   await request(`${busyBase}/queue/${followup.id}/recall`, 'POST');
   await until(async () => latest, x => x?.queued?.some(q => q.id === event.id) && !x.queued.some(q => q.id === followup.id), 'monitor preserved after recalling user follow-up');
+  await request(`${busyBase}/queue/${event.id}`, 'DELETE');
+  await request(`${busyBase}/queue/${event.id}`, 'DELETE');
+  await until(async () => latest, x => x?.queued && !x.queued.some(q => q.background?.jobId === event.background.jobId), 'queued monitor messages deleted');
   ws.close();
   const remaining = await request(busyBase + '/background');
   await request(`${busyBase}/background/${remaining.jobs[0].id}/stop`, 'POST');
-  console.log('Background integration passed: agent start, scoped list, event, exit, stop and protected queued metadata.');
+  console.log('Background integration passed: agent start, scoped list, event, exit, stop, protected metadata and queued monitor deletion.');
 } finally {
   spawnSync(bin, ['server', 'stop'], { cwd: root, env, stdio: 'ignore' });
   await sleep(200);

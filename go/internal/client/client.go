@@ -315,6 +315,17 @@ func (c *Client) RecallQueued(ctx context.Context, id, submission string) (proto
 	return protocol.RecalledMessage{}, responseError(res.StatusCode(), res.GetBody())
 }
 
+func (c *Client) DeleteQueuedMonitor(ctx context.Context, id, submission string) error {
+	res, err := c.api.DeleteQueuedMonitorWithResponse(ctx, id, submission)
+	if err != nil {
+		return err
+	}
+	if res.StatusCode() != 204 {
+		return responseError(res.StatusCode(), res.GetBody())
+	}
+	return nil
+}
+
 func (c *Client) SteerQueued(ctx context.Context, id, submission string) error {
 	res, err := c.api.SteerQueuedWithResponse(ctx, id, submission)
 	if err != nil {

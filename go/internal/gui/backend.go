@@ -65,6 +65,7 @@ func (a *app) backendPanel(c *ui.Context) {
 					if _, ok := a.claudeProvider(); ok {
 						a.settingsItem(c, "claude", "Claude Code")
 					}
+					a.settingsItem(c, "prompt", "Agent Prompt")
 					a.settingsItem(c, "tools", "Tools")
 					a.settingsItem(c, "diffs", "Diffs")
 				})
@@ -75,6 +76,8 @@ func (a *app) backendPanel(c *ui.Context) {
 						a.modelsPanel(c)
 					case "claude":
 						a.claudePanel(c)
+					case "prompt":
+						a.agentPromptPanel(c)
 					case "tools":
 						a.toolsPanel(c)
 					case "diffs":
@@ -102,7 +105,7 @@ func (a *app) settingsItem(c *ui.Context, section, label string) {
 	row.Children(func() { text(c, label, 13, ink) })
 	if row.Clicked() {
 		a.settingsSection = section
-		if section == "tools" || section == "diffs" {
+		if section == "tools" || section == "diffs" || section == "prompt" {
 			a.refreshTools()
 		}
 		if section == "models" && !a.modelsLoaded && !a.modelsLoading {

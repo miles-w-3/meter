@@ -2540,6 +2540,9 @@
           "showThinking": {
             "type": "boolean"
           },
+          "userAgentsMd": {
+            "type": "boolean"
+          },
           "computedDiffs": {
             "type": "boolean"
           },
@@ -2607,6 +2610,9 @@
             "additionalProperties": false
           },
           "showThinking": {
+            "type": "boolean"
+          },
+          "userAgentsMd": {
             "type": "boolean"
           },
           "webSearch": {
@@ -2690,12 +2696,68 @@
           },
           "dateOverride": {
             "type": "boolean"
+          },
+          "cacheDiagnostics": {
+            "type": "boolean"
           }
         },
         "required": [
           "keepaliveMinutes",
           "toolWaitMinutes",
           "maxParked"
+        ],
+        "additionalProperties": false
+      },
+      "ProviderProcessInfo": {
+        "type": "object",
+        "properties": {
+          "pid": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "cliSessionId": {
+            "type": "string"
+          },
+          "conversationId": {
+            "type": "string"
+          },
+          "conversationTitle": {
+            "type": "string"
+          },
+          "cwd": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "active",
+              "parked_idle",
+              "waiting_for_tool",
+              "retiring"
+            ]
+          },
+          "startedAt": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "parkedAt": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "pid",
+          "cliSessionId",
+          "cwd",
+          "model",
+          "state",
+          "startedAt"
         ],
         "additionalProperties": false
       },
@@ -2721,13 +2783,20 @@
             "type": "integer",
             "minimum": 0,
             "maximum": 9007199254740991
+          },
+          "processes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProviderProcessInfo"
+            }
           }
         },
         "required": [
           "liveProcesses",
           "activeTurns",
           "parkedIdle",
-          "parkedWaitingForTools"
+          "parkedWaitingForTools",
+          "processes"
         ],
         "additionalProperties": false
       },

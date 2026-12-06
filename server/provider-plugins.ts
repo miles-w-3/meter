@@ -6,6 +6,7 @@ export interface ProviderSessions {
   toolWaitMinutes: number;
   maxParked: number;
   dateOverride?: boolean;
+  cacheDiagnostics?: boolean;
 }
 
 /** Server-owned integration metadata, separate from pi-ai's provider interface. */
@@ -21,7 +22,22 @@ export interface ProviderPlugin {
   catalogSource?(): "builtin" | "cached" | "account";
   /** Session process limits; `set` applies them to running processes. */
   sessions?: { get(): ProviderSessions; set(value: ProviderSessions): Promise<void> };
-  sessionStats?(): Promise<{ liveProcesses: number; activeTurns: number; parkedIdle: number; parkedWaitingForTools: number }>;
+  sessionStats?(): Promise<{
+    liveProcesses: number;
+    activeTurns: number;
+    parkedIdle: number;
+    parkedWaitingForTools: number;
+    processes: ReadonlyArray<{
+      pid: number;
+      cliSessionId: string;
+      conversationId?: string;
+      cwd: string;
+      model: string;
+      state: "active" | "parked_idle" | "waiting_for_tool" | "retiring";
+      startedAt: number;
+      parkedAt?: number;
+    }>;
+  }>;
   close(): Promise<void>;
 }
 export class ProviderPlugins {

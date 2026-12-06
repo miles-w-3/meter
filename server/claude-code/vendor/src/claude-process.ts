@@ -67,7 +67,12 @@ import type { CliReplayFrame } from "./pi-context.ts";
 import type { RelayMode } from "./provider-config.ts";
 import { recordSpanEvent } from "./tracing.ts";
 import type { SystemInjection } from "./relay-rewrite.ts";
-import { type RelayRequestRecord, startTurnRelay, type TurnRelay } from "./turn-relay.ts";
+import {
+  type RelayRequestRecord,
+  type RelayRequestSnapshot,
+  startTurnRelay,
+  type TurnRelay,
+} from "./turn-relay.ts";
 import { type TokenUsage, ZERO_TOKEN_USAGE } from "./usage.ts";
 
 /** Why a process was retired. */
@@ -114,6 +119,8 @@ export interface ReportedRateLimit {
 /** What a process is launched with. */
 export interface ClaudeProcessLaunch {
   readonly cliSessionId: string;
+  readonly piSessionId?: string;
+  readonly conversationId?: string;
   readonly modelId: string;
   readonly systemPromptFile: string;
   readonly cwd: string;
@@ -132,6 +139,9 @@ export interface ClaudeProcessLaunch {
   /** Route the CLI's API traffic through a turn relay of its own, and how. */
   readonly relay: RelayMode;
   readonly dateOverride?: () => boolean;
+  readonly cacheDiagnostics?: () => boolean;
+  /** The previous process's last cacheable request, for replay comparison. */
+  readonly replayBaseline?: RelayRequestSnapshot;
   /** Where the relay writes request bodies, if anywhere. */
   readonly relayDump: Option.Option<string>;
 }
@@ -155,6 +165,8 @@ export interface IClaudeProcess {
   readonly lastProcessTotals: Ref.Ref<TokenUsage>;
   /** Usage earlier episodes of the current turn already handed to pi. */
   readonly turnReported: Ref.Ref<TokenUsage>;
+  /** Last completed relayed request, retained in memory for replay diagnostics. */
+  readonly lastRelayRequest?: Effect.Effect<Option.Option<RelayRequestSnapshot>>;
   /** The pool's idle timer; lives and dies with the process. */
   readonly idleTimer: FiberHandle.FiberHandle<void>;
   readonly isAlive: Effect.Effect<boolean>;
@@ -165,6 +177,7 @@ export interface IClaudeProcess {
   readonly lastOutputAtMillis: Effect.Effect<number>;
   /** A user message has been written and no `result` has followed yet. */
   readonly isTurnActive: Effect.Effect<boolean>;
+  readonly isRetiring?: Effect.Effect<boolean>;
   /** The thinking the process's current or next turn runs at. */
   readonly thinking: Effect.Effect<CliThinking>;
   /**
@@ -263,6 +276,29 @@ const relayRecordAttributes = (record: RelayRequestRecord): Record<string, unkno
   ...(record.streamError !== undefined ? { streamError: record.streamError } : {}),
   ...(record.rewrite !== undefined ? { rewrite: record.rewrite } : {}),
   ...(record.systemMessages !== undefined ? { systemMessages: record.systemMessages } : {}),
+  ...(record.cacheStatus !== undefined ? { cacheStatus: record.cacheStatus } : {}),
+  ...(record.diagnosticBundlePath !== undefined
+    ? { diagnosticBundlePath: record.diagnosticBundlePath }
+    : {}),
+  ...(record.diagnosticFailure !== undefined ? { diagnosticFailure: record.diagnosticFailure } : {}),
+  ...(record.replay !== undefined
+    ? {
+        "replay.baselineAgeMs": record.replay.baselineAgeMs,
+        "replay.cacheTtlMs": record.replay.cacheTtlMs,
+        "replay.expectedCacheTokens": record.replay.expectedCacheTokens,
+        "replay.rawDifferenceCount": record.replay.rawDifferenceCount,
+        "replay.rewrittenDifferenceCount": record.replay.rewrittenDifferenceCount,
+        "replay.differencesRemovedByRewrite": record.replay.differencesRemovedByRewrite,
+        ...(record.replay.firstDifference !== undefined
+          ? { "replay.firstDifference": record.replay.firstDifference }
+          : {}),
+        ...(record.replay.firstDifferencePath !== undefined
+          ? { "replay.firstDifferencePath": record.replay.firstDifferencePath }
+          : {}),
+        ...(record.replay.oldShape !== undefined ? { "replay.oldShape": record.replay.oldShape } : {}),
+        ...(record.replay.newShape !== undefined ? { "replay.newShape": record.replay.newShape } : {}),
+      }
+    : {}),
   ...(record.usage !== undefined
     ? {
         "usage.input": record.usage.input,
@@ -372,6 +408,8 @@ const startClaudeProcess = Effect.fnUntraced(function* (
             dumpRoot: Option.getOrUndefined(launch.relayDump),
             rewrite: launch.relay === "rewrite",
             dateOverride: launch.dateOverride,
+            cacheDiagnostics: launch.cacheDiagnostics,
+            replayBaseline: launch.replayBaseline,
           }).pipe(
             Effect.mapError(
               (error) =>
@@ -383,12 +421,32 @@ const startClaudeProcess = Effect.fnUntraced(function* (
   if (Option.isSome(relay))
     yield* Queue.take(relay.value.records).pipe(
       Effect.flatMap((record) =>
-        Effect.void.pipe(
-          Effect.withSpan("TurnRelay.request", {
-            parent: span,
-            attributes: relayRecordAttributes(record),
-          }),
-        ),
+        Effect.gen(function* () {
+          yield* Effect.void.pipe(
+            Effect.withSpan("TurnRelay.request", {
+              parent: span,
+              attributes: relayRecordAttributes(record),
+            }),
+          );
+          if (record.cacheStatus === "replay_miss" && record.usage !== undefined) {
+            const difference = record.replay?.firstDifferencePath ??
+              record.replay?.firstDifference ?? "the replayed history";
+            const summary =
+              `Claude prompt-cache miss after process replay: ${record.usage.cacheWrite.toLocaleString("en-US")} tokens were written to cache again because the replay first differed at ${difference}.`;
+            if (record.diagnosticBundlePath !== undefined)
+              yield* Effect.logWarning(
+                `${summary}\nDiagnostic bundle saved to:\n${record.diagnosticBundlePath}`,
+              );
+            else if (record.diagnosticFailure !== undefined)
+              yield* Effect.logWarning(
+                `${summary}\nThe diagnostic bundle could not be saved: ${record.diagnosticFailure}`,
+              );
+            else
+              yield* Effect.logWarning(
+                `${summary}\nNo prompt content was captured. Enable Settings → Claude Code → Capture prompt-cache mismatch bundles to investigate a future occurrence.`,
+              );
+          }
+        }),
       ),
       Effect.forever,
       Effect.forkScoped,
@@ -782,10 +840,14 @@ const startClaudeProcess = Effect.fnUntraced(function* (
     acknowledged: yield* Ref.make(Option.none<HistoryCheckpoint>()),
     lastProcessTotals: yield* Ref.make(ZERO_TOKEN_USAGE),
     turnReported: yield* Ref.make(ZERO_TOKEN_USAGE),
+    lastRelayRequest: Effect.sync(() => Option.fromUndefinedOr(
+      Option.isSome(relay) ? relay.value.latestRequest() : undefined,
+    )),
     idleTimer,
     isAlive: Ref.get(alive),
     lastOutputAtMillis: Ref.get(lastOutputAt),
     isTurnActive: Ref.get(turnActive),
+    isRetiring: Ref.get(retiring),
     thinking: Ref.get(thinking),
     rateLimit: Ref.get(rateLimit),
     writeUser,

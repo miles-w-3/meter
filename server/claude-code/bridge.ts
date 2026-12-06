@@ -27,11 +27,11 @@ export class ClaudeCwdBridge {
     this.timers.set(conversation, timer);
   }
 
-  take(session: string | undefined): string {
+  take(session: string | undefined): { conversationId: string; cwd: string } {
     const entry = session && this.sessions.get(session);
     if (!entry || !session) throw new Error("Claude Code has no trusted conversation working-directory mapping");
     this.clear(entry.conversation);
-    return entry.cwd;
+    return { conversationId: entry.conversation, cwd: entry.cwd };
   }
 
   extension(plugins: ProviderPlugins) {

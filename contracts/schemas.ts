@@ -37,6 +37,7 @@ export const toolSettings = z.strictObject({
     enabled: z.boolean(), providers: z.record(searchProvider, z.boolean()),
   }),
   showThinking: z.boolean().default(true),
+  userAgentsMd: z.boolean().default(true),
   computedDiffs: z.boolean().default(true),
   diffLayout: diffLayout.default("split"),
   diffInline: diffInline.default("words"),
@@ -50,6 +51,7 @@ export const toolSettingsChange = z.strictObject({
     provider: searchProviderChange.optional(),
   }).optional(),
   showThinking: z.boolean().optional(),
+  userAgentsMd: z.boolean().optional(),
   computedDiffs: z.boolean().optional(),
   diffLayout: diffLayout.optional(),
   diffInline: diffInline.optional(),
@@ -61,6 +63,7 @@ export const searchProviderStatus = z.object({
 export const toolsStatus = z.object({
   webFetch: z.object({ enabled: z.boolean() }).optional(),
   showThinking: z.boolean().optional(),
+  userAgentsMd: z.boolean().optional(),
   webSearch: z.object({ enabled: z.boolean(), providers: z.array(searchProviderStatus) }),
   computedDiffs: z.boolean(),
   diffLayout,
@@ -74,10 +77,19 @@ export const providerSessions = z.strictObject({
   toolWaitMinutes: z.number().int().min(1).max(60),
   maxParked: z.number().int().min(1).max(8),
   dateOverride: z.boolean().optional(),
+  cacheDiagnostics: z.boolean().optional(),
 }).meta({ id: "ProviderSessions" });
+const providerProcessInfo = z.object({
+  pid: z.number().int().positive(), cliSessionId: z.string(),
+  conversationId: z.string().optional(), conversationTitle: z.string().optional(),
+  cwd: z.string(), model: z.string(),
+  state: z.enum(["active", "parked_idle", "waiting_for_tool", "retiring"]),
+  startedAt: z.number().int().nonnegative(), parkedAt: z.number().int().nonnegative().optional(),
+}).meta({ id: "ProviderProcessInfo" });
 const providerSessionStats = z.object({
   liveProcesses: z.number().int().nonnegative(), activeTurns: z.number().int().nonnegative(),
   parkedIdle: z.number().int().nonnegative(), parkedWaitingForTools: z.number().int().nonnegative(),
+  processes: z.array(providerProcessInfo),
 }).meta({ id: "ProviderSessionStats" });
 export const providerInfo = z.object({
   id: z.string(), name: z.string(), methods: z.array(authMethod),

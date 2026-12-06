@@ -26,12 +26,20 @@ The vendored runtime is pinned and attributed in `vendor/UPSTREAM.md`. Each
 conversation gets its own Claude Code process, parked between calls. Models
 settings choose how long an idle process is kept (default 1 hour), how long one
 waits inside a tool call (default 1 hour, the CLI's own tool timeout), and how
-many are parked at once (default 3; each may use substantial memory). Changes
-are blocked while conversations or queued messages are active. Once idle, they
-are saved in the workspace database and applied to parked processes. Its default loopback
+many are parked at once (default 3; each may use substantial memory). The
+Claude Code settings pane lists each live process with its conversation, cwd,
+model, PID, state and age. Process-retention changes are blocked while
+conversations or queued messages are active. Once idle, they are saved in the
+workspace database and applied to parked processes. Its default loopback
 relay rewrites upstream requests to preserve caching. Its metadata traces are
-enabled by default; set `PI_CLAUDE_CLI_TRACE=off` to disable them. Do not enable
-raw wire tracing or relay dumps unless storing conversation content is intended.
+enabled by default; set `PI_CLAUDE_CLI_TRACE=off` to disable them. The Claude
+Code settings page can stabilize the CLI's date-only reminder on imported
+history and can opt in to exact-content bundles for confirmed in-TTL replay
+cache misses. A bundle contains only the previous and replayed requests plus a
+manifest, is written under the backend user's state directory with mode 0600,
+and its absolute path is printed in the warning log. Do not enable that option,
+raw wire tracing, or relay dumps unless storing conversation content is
+intended.
 
 The deterministic tests `node scripts/claude-provider-test.mjs` and
 `node scripts/claude-inventory-test.mjs` use a fake CLI and do not verify real

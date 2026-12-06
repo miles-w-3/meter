@@ -25,7 +25,7 @@ const bridge = new ClaudeCwdBridge();
 assert.throws(() => bridge.take("missing"), /no trusted/);
 bridge.set("1", "session", a);
 assert.throws(() => bridge.set("2", "session", b), /another conversation/);
-assert.equal(bridge.take("session"), a);
+assert.deepEqual(bridge.take("session"), { conversationId: "1", cwd: a });
 assert.throws(() => bridge.take("session"), /no trusted/);
 const registry = new ProviderPlugins();
 registry.register({ provider: { id: "claude-test" }, needsConversationCwd: true, close: async () => {} });
@@ -41,7 +41,7 @@ try {
   opened = await openHarness(join(root, "db.sqlite"), "", undefined, { claudeEnabled: true });
   const { harness, models, plugins } = opened;
   const stats = () => plugins.get("pi-claude-cli").sessionStats();
-  assert.deepEqual(await stats(), { liveProcesses: 0, activeTurns: 0, parkedIdle: 0, parkedWaitingForTools: 0 });
+  assert.deepEqual(await stats(), { liveProcesses: 0, activeTurns: 0, parkedIdle: 0, parkedWaitingForTools: 0, processes: [] });
   const model = models.getModels("pi-claude-cli")[0];
   assert.ok(model, "Claude provider registers models");
   const missing = await models.completeSimple(model, { messages: [{ role: "user", content: "hello", timestamp: Date.now() }] }, { sessionId: "unmapped" });
@@ -65,7 +65,20 @@ try {
   const toolEntries = await send(conversation, "tool", "tool:read", "TOOL-DONE");
   assert.ok(JSON.stringify(toolEntries).includes("TOOL-DONE"), JSON.stringify(toolEntries));
   assert.equal((await readFile(log, "utf8")).trim().split("\n").length, 1, "warm process survives tool handoff");
-  assert.deepEqual(await stats(), { liveProcesses: 1, activeTurns: 0, parkedIdle: 1, parkedWaitingForTools: 0 });
+  const warmStats = await stats();
+  assert.deepEqual({ ...warmStats, processes: undefined }, { liveProcesses: 1, activeTurns: 0, parkedIdle: 1, parkedWaitingForTools: 0, processes: undefined });
+  assert.equal(warmStats.processes.length, 1);
+  assert.deepEqual({
+    conversationId: warmStats.processes[0].conversationId,
+    cwd: warmStats.processes[0].cwd,
+    model: warmStats.processes[0].model,
+    state: warmStats.processes[0].state,
+  }, {
+    conversationId: String(conversation.id),
+    cwd: a,
+    model: model.id,
+    state: "parked_idle",
+  });
   await conversation.configure({ cwd: b }, context);
   await send(conversation, "two");
   const launches = (await readFile(log, "utf8")).trim().split("\n");
@@ -105,7 +118,7 @@ try {
   // Pool limits apply while processes run: past the cap, the longest-parked
   // conversation loses its process and its next turn launches another.
   const sessions = opened.plugins.get("pi-claude-cli").sessions;
-  assert.deepEqual(sessions.get(), { keepaliveMinutes: 60, toolWaitMinutes: 60, maxParked: 3, dateOverride: false }, "default pool limits");
+  assert.deepEqual(sessions.get(), { keepaliveMinutes: 60, toolWaitMinutes: 60, maxParked: 3, dateOverride: false, cacheDiagnostics: false }, "default pool limits");
   const launched = async () => (await readFile(log, "utf8")).trim().split("\n").length;
   await sessions.set({ keepaliveMinutes: 60, toolWaitMinutes: 60, maxParked: 1 });
   const base = await launched();

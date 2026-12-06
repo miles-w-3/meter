@@ -28,6 +28,7 @@ import {
 } from "./claude-process.ts";
 import type { CliRequirementError, CliSpawnError } from "./errors.ts";
 import { ProviderConfig, providerConfigLayer } from "./provider-config.ts";
+import type { RelayRequestSnapshot } from "./turn-relay.ts";
 
 /** One call's claim on its pi session's place in the pool. */
 export interface SessionLease {
@@ -39,15 +40,29 @@ export interface SessionLease {
 export interface TakenSession {
   /** The live process parked for the session, if any. */
   readonly process: Option.Option<IClaudeProcess>;
+  /** Last relayed request retained for a replacement process, if any. */
+  readonly replayBaseline: Option.Option<RelayRequestSnapshot>;
   /** None while another call of the session holds the lease. */
   readonly lease: Option.Option<SessionLease>;
 }
 
 /** Defines the pool of CLI processes. */
+export interface ClaudeProcessInfo {
+  readonly pid: number;
+  readonly cliSessionId: string;
+  readonly conversationId?: string;
+  readonly cwd: string;
+  readonly model: string;
+  readonly state: "active" | "parked_idle" | "waiting_for_tool" | "retiring";
+  readonly startedAt: number;
+  readonly parkedAt?: number;
+}
+
 export interface ClaudePoolStats {
   liveProcesses: number;
   parkedIdle: number;
   parkedWaitingForTools: number;
+  processes: ReadonlyArray<ClaudeProcessInfo>;
 }
 
 export interface IClaudeProcessPool {
@@ -101,6 +116,10 @@ interface ParkedProcess {
   readonly parkedAtMillis: number;
 }
 
+/** Request bodies are kept only long enough to diagnose a 1h prompt-cache replay. */
+const REPLAY_BASELINE_RETENTION_MS = 60 * 60_000;
+const REPLAY_BASELINE_LIMIT = 16;
+
 /**
  * Kill every live CLI process when pi exits without the runtime having been
  * disposed. Effect finalizers cannot run in an `exit` handler, so this last
@@ -130,12 +149,35 @@ export const makeClaudeProcessPool = Effect.gen(function* () {
   const { poolLimits } = yield* ProviderConfig;
   const runtimeScope = yield* Effect.scope;
   const parked = yield* Ref.make(HashMap.empty<string, ParkedProcess>());
+  // Accessed only under `locked`; bounded exact request bodies let a later
+  // process compare and selectively capture a confirmed cache miss.
+  const replayBaselines = new Map<string, RelayRequestSnapshot>();
+  const pruneReplayBaselines = (now: number) => {
+    for (const [piSessionId, snapshot] of replayBaselines)
+      if (now - snapshot.completedAtMillis >= REPLAY_BASELINE_RETENTION_MS)
+        replayBaselines.delete(piSessionId);
+    while (replayBaselines.size > REPLAY_BASELINE_LIMIT) {
+      const oldest = replayBaselines.keys().next().value as string | undefined;
+      if (oldest === undefined) break;
+      replayBaselines.delete(oldest);
+    }
+  };
+  const rememberReplayBaseline = (piSessionId: string, snapshot: RelayRequestSnapshot) => {
+    replayBaselines.delete(piSessionId);
+    replayBaselines.set(piSessionId, snapshot);
+    pruneReplayBaselines(snapshot.completedAtMillis);
+  };
   /** The lease token of each pi session with a call in flight. */
   const leases = yield* Ref.make(HashMap.empty<string, number>());
   const leaseSequence = yield* Ref.make(0);
   // Serialize ownership changes, timer expiry, and reconfiguration.
   const locked = Semaphore.makeUnsafe(1).withPermits(1);
   const livePids = new Set<number>();
+  const liveProcesses = new Map<number, {
+    readonly process: IClaudeProcess;
+    readonly launch: ClaudeProcessLaunch;
+    readonly startedAt: number;
+  }>();
   yield* killOnProcessExit(livePids);
 
   const retireInBackground = (process: IClaudeProcess, cause: RetireCause) =>
@@ -201,25 +243,61 @@ export const makeClaudeProcessPool = Effect.gen(function* () {
     stats: () => locked(Effect.gen(function* () {
       let parkedIdle = 0;
       let parkedWaitingForTools = 0;
-      for (const [, { process }] of yield* Ref.get(parked)) {
-        if (!livePids.has(process.pid)) continue;
-        if (yield* process.isTurnActive) parkedWaitingForTools++;
-        else parkedIdle++;
+      const parkedByPid = new Map<number, ParkedProcess>();
+      for (const [, entry] of yield* Ref.get(parked)) parkedByPid.set(entry.process.pid, entry);
+      const processes: ClaudeProcessInfo[] = [];
+      for (const { process, launch, startedAt } of liveProcesses.values()) {
+        const parkedEntry = parkedByPid.get(process.pid);
+        const turnActive = yield* process.isTurnActive;
+        const retiring = process.isRetiring === undefined ? false : yield* process.isRetiring;
+        let state: ClaudeProcessInfo["state"] = "active";
+        if (retiring) state = "retiring";
+        else if (parkedEntry !== undefined && turnActive) {
+          state = "waiting_for_tool";
+          parkedWaitingForTools++;
+        } else if (parkedEntry !== undefined) {
+          state = "parked_idle";
+          parkedIdle++;
+        }
+        processes.push({
+          pid: process.pid,
+          cliSessionId: process.cliSessionId,
+          ...(launch.conversationId !== undefined ? { conversationId: launch.conversationId } : {}),
+          cwd: launch.cwd,
+          model: launch.modelId,
+          state,
+          startedAt,
+          ...(parkedEntry !== undefined ? { parkedAt: parkedEntry.parkedAtMillis } : {}),
+        });
       }
-      return { liveProcesses: livePids.size, parkedIdle, parkedWaitingForTools };
+      const stateOrder: Record<ClaudeProcessInfo["state"], number> = {
+        active: 0,
+        waiting_for_tool: 1,
+        parked_idle: 2,
+        retiring: 3,
+      };
+      processes.sort((a, b) => stateOrder[a.state] - stateOrder[b.state] || b.startedAt - a.startedAt);
+      return { liveProcesses: liveProcesses.size, parkedIdle, parkedWaitingForTools, processes };
     })),
     launch: (launch) =>
       Effect.gen(function* () {
         const process = yield* launchClaudeProcess(launch, runtimeScope);
+        const startedAt = yield* Clock.currentTimeMillis;
         livePids.add(process.pid);
+        liveProcesses.set(process.pid, { process, launch, startedAt });
         yield* process.awaitRetired.pipe(
-          Effect.andThen(Effect.sync(() => livePids.delete(process.pid))),
+          Effect.andThen(Effect.sync(() => {
+            livePids.delete(process.pid);
+            liveProcesses.delete(process.pid);
+          })),
           Effect.forkIn(runtimeScope),
         );
         return process;
       }).pipe(Effect.provideService(ClaudeCli, cli)),
 
     take: (piSessionId: string) => locked(Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      pruneReplayBaselines(now);
       const token = yield* Ref.updateAndGet(leaseSequence, (n) => n + 1);
       const leased = yield* Ref.modify(leases, (entries) =>
         HashMap.has(entries, piSessionId)
@@ -237,9 +315,12 @@ export const makeClaudeProcessPool = Effect.gen(function* () {
             HashMap.remove(entries, piSessionId),
           ])
         : Option.none<ParkedProcess>();
+      const replayBaseline = leased
+        ? Option.fromUndefinedOr(replayBaselines.get(piSessionId))
+        : Option.none<RelayRequestSnapshot>();
       if (Option.isNone(entry)) {
-        yield* Effect.annotateCurrentSpan({ hit: false });
-        return { process: Option.none(), lease } satisfies TakenSession;
+        yield* Effect.annotateCurrentSpan({ hit: false, replayBaseline: Option.isSome(replayBaseline) });
+        return { process: Option.none(), replayBaseline, lease } satisfies TakenSession;
       }
       const { process, parkedAtMillis } = entry.value;
       yield* FiberHandle.clear(process.idleTimer);
@@ -251,6 +332,7 @@ export const makeClaudeProcessPool = Effect.gen(function* () {
       });
       return {
         process: alive ? Option.some(process) : Option.none(),
+        replayBaseline,
         lease,
       } satisfies TakenSession;
     })),
@@ -267,6 +349,10 @@ export const makeClaudeProcessPool = Effect.gen(function* () {
         yield* Effect.annotateCurrentSpan({ leased: false });
         return yield* retireInBackground(process, "concurrent");
       }
+      const replayBaseline = process.lastRelayRequest === undefined
+        ? Option.none<RelayRequestSnapshot>()
+        : yield* process.lastRelayRequest;
+      if (Option.isSome(replayBaseline)) rememberReplayBaseline(piSessionId, replayBaseline.value);
       const parkedAtMillis = yield* Clock.currentTimeMillis;
       const previous = yield* Ref.modify(parked, (entries) => [
         HashMap.get(entries, piSessionId),
@@ -284,6 +370,7 @@ export const makeClaudeProcessPool = Effect.gen(function* () {
 
     retireAll: (cause: RetireCause) => locked(Effect.gen(function* () {
       const entries = yield* Ref.getAndSet(parked, HashMap.empty());
+      replayBaselines.clear();
       yield* Effect.annotateCurrentSpan({
         cause,
         count: HashMap.size(entries),

@@ -21,7 +21,8 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import * as http from "node:http";
 import * as https from "node:https";
 import type { AddressInfo } from "node:net";
-import { join } from "node:path";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
 import { Effect, Queue, Schema, type Scope } from "effect";
 import {
   canonicalSessionContext,
@@ -78,6 +79,13 @@ export interface RelayRequestRecord {
   readonly rewrite?: RewriteOutcome;
   /** pi system messages added to the request. */
   readonly systemMessages?: number;
+  /** Comparison with the previous process's last request, content-free. */
+  readonly replay?: ReplayDiagnostics;
+  /** Classification after cache usage is known. */
+  readonly cacheStatus?: "replay_miss" | "provider_miss" | "partial_recovery";
+  /** Absolute path of an opt-in exact-content diagnostic bundle. */
+  readonly diagnosticBundlePath?: string;
+  readonly diagnosticFailure?: string;
 }
 
 /** Usage as the API reported it for one response. */
@@ -87,6 +95,29 @@ export interface RelayUsage {
   readonly cacheRead: number;
   readonly cacheWrite: number;
   readonly cacheWrite1h: number;
+}
+
+/** A completed request retained in memory for the next process replay. */
+export interface RelayRequestSnapshot {
+  readonly body: string;
+  readonly receivedBody: string;
+  readonly layout?: RequestLayout;
+  readonly completedAtMillis: number;
+  readonly sequence: number;
+  readonly usage?: RelayUsage;
+}
+
+export interface ReplayDiagnostics {
+  readonly baselineAgeMs: number;
+  readonly cacheTtlMs: number;
+  readonly expectedCacheTokens: number;
+  readonly rawDifferenceCount: number;
+  readonly rewrittenDifferenceCount: number;
+  readonly differencesRemovedByRewrite: number;
+  readonly firstDifference?: string;
+  readonly firstDifferencePath?: string;
+  readonly oldShape?: string;
+  readonly newShape?: string;
 }
 
 /**
@@ -116,6 +147,8 @@ export interface TurnRelay {
   readonly baseUrl: string;
   /** Every finished request, in order. */
   readonly records: Queue.Dequeue<RelayRequestRecord>;
+  /** Last completed Messages request, retained only in memory. */
+  readonly latestRequest: () => RelayRequestSnapshot | undefined;
   /** pi's later system messages, added to every request from now on (rewrite only). */
   readonly setSystemMessages: (injections: ReadonlyArray<SystemInjection>) => void;
 }
@@ -196,6 +229,182 @@ export const requestLayout = (body: string, betas: string): RequestLayout | unde
     ),
     cacheMarkers: markers,
   };
+};
+
+interface RequestDifference {
+  readonly count: number;
+  readonly first?: string;
+  readonly path?: string;
+  readonly oldShape?: string;
+  readonly newShape?: string;
+}
+
+const withoutCacheControl = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(withoutCacheControl);
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .filter(([key]) => key !== "cache_control")
+      .map(([key, inner]) => [key, withoutCacheControl(inner)]),
+  );
+};
+
+const valueShape = (value: unknown): string => {
+  if (typeof value === "string") return `string(${Buffer.byteLength(value, "utf8")} bytes)`;
+  if (Array.isArray(value)) return `array(${value.length})`;
+  if (value === null) return "null";
+  return typeof value;
+};
+
+const firstValueDifference = (
+  oldValue: unknown,
+  newValue: unknown,
+  path: string,
+): { path: string; oldShape: string; newShape: string } | undefined => {
+  const oldClean = withoutCacheControl(oldValue);
+  const newClean = withoutCacheControl(newValue);
+  if (Object.is(oldClean, newClean)) return undefined;
+  if (Array.isArray(oldClean) && Array.isArray(newClean)) {
+    const length = Math.min(oldClean.length, newClean.length);
+    for (let index = 0; index < length; index++) {
+      const difference = firstValueDifference(oldClean[index], newClean[index], `${path}[${index}]`);
+      if (difference !== undefined) return difference;
+    }
+    if (oldClean.length === newClean.length) return undefined;
+  } else if (
+    typeof oldClean === "object" && oldClean !== null &&
+    typeof newClean === "object" && newClean !== null
+  ) {
+    const oldRecord = oldClean as Record<string, unknown>;
+    const newRecord = newClean as Record<string, unknown>;
+    const keys = [...new Set([...Object.keys(oldRecord), ...Object.keys(newRecord)])].sort();
+    for (const key of keys) {
+      if (!(key in oldRecord) || !(key in newRecord))
+        return { path: `${path}.${key}`, oldShape: valueShape(oldRecord[key]), newShape: valueShape(newRecord[key]) };
+      const difference = firstValueDifference(oldRecord[key], newRecord[key], `${path}.${key}`);
+      if (difference !== undefined) return difference;
+    }
+    return undefined;
+  }
+  return { path, oldShape: valueShape(oldClean), newShape: valueShape(newClean) };
+};
+
+const parseRequest = (body: string): Record<string, unknown> | undefined => {
+  try {
+    const value = JSON.parse(body) as unknown;
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? value as Record<string, unknown>
+      : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const compareRequests = (
+  baselineBody: string,
+  baseline: RequestLayout | undefined,
+  candidateBody: string,
+  candidate: RequestLayout | undefined,
+): RequestDifference => {
+  if (baseline === undefined || candidate === undefined) return { count: 0 };
+  let count = 0;
+  let first: string | undefined;
+  const note = (path: string) => {
+    count++;
+    first ??= path;
+  };
+  if (baseline.model !== candidate.model) note("model");
+  if (baseline.maxTokens !== candidate.maxTokens) note("max_tokens");
+  if (baseline.thinking !== candidate.thinking) note("thinking");
+  if (baseline.betas !== candidate.betas) note("betas");
+  if (baseline.tools !== candidate.tools) note("tools");
+  const systemLength = Math.max(baseline.system.length, candidate.system.length);
+  for (let index = 0; index < systemLength; index++)
+    if (baseline.system[index] !== candidate.system[index]) note(`system[${index}]`);
+  // A replay legitimately appends the new turn. Only compare the old prefix.
+  for (let index = 0; index < baseline.messages.length; index++)
+    if (baseline.messages[index] !== candidate.messages[index]) note(`messages[${index}]`);
+
+  if (first === undefined) return { count };
+  const oldRequest = parseRequest(baselineBody);
+  const newRequest = parseRequest(candidateBody);
+  if (oldRequest === undefined || newRequest === undefined) return { count, first };
+  const messageMatch = /^messages\[(\d+)\]$/.exec(first);
+  const oldValue = messageMatch === null
+    ? oldRequest[first]
+    : (oldRequest["messages"] as unknown[] | undefined)?.[Number(messageMatch[1])];
+  const newValue = messageMatch === null
+    ? newRequest[first]
+    : (newRequest["messages"] as unknown[] | undefined)?.[Number(messageMatch[1])];
+  const detail = firstValueDifference(oldValue, newValue, first);
+  return {
+    count,
+    first,
+    ...(detail !== undefined
+      ? { path: detail.path, oldShape: detail.oldShape, newShape: detail.newShape }
+      : {}),
+  };
+};
+
+const cacheTtlMillis = (layout: RequestLayout | undefined): number => {
+  const ttl = layout?.cacheMarkers.at(-1)?.split(":").at(-1);
+  const match = /^(\d+)(m|h)$/.exec(ttl ?? "");
+  if (match === null) return 5 * 60_000;
+  const amount = Number(match[1]);
+  return amount * (match[2] === "h" ? 60 * 60_000 : 60_000);
+};
+
+/** Compare a raw and rewritten replay with the previous process request. */
+export const replayRequestDiagnostics = (options: {
+  readonly baseline: RelayRequestSnapshot;
+  readonly receivedBody: string;
+  readonly rewrittenBody: string;
+  readonly betas: string;
+  readonly nowMillis: number;
+}): ReplayDiagnostics | undefined => {
+  if (options.baseline.layout === undefined) return undefined;
+  const receivedLayout = requestLayout(options.receivedBody, options.betas);
+  const rewrittenLayout = requestLayout(options.rewrittenBody, options.betas);
+  const raw = compareRequests(
+    options.baseline.body,
+    options.baseline.layout,
+    options.receivedBody,
+    receivedLayout,
+  );
+  const rewritten = compareRequests(
+    options.baseline.body,
+    options.baseline.layout,
+    options.rewrittenBody,
+    rewrittenLayout,
+  );
+  return {
+    baselineAgeMs: Math.max(0, options.nowMillis - options.baseline.completedAtMillis),
+    cacheTtlMs: cacheTtlMillis(options.baseline.layout),
+    expectedCacheTokens:
+      (options.baseline.usage?.cacheRead ?? 0) + (options.baseline.usage?.cacheWrite ?? 0),
+    rawDifferenceCount: raw.count,
+    rewrittenDifferenceCount: rewritten.count,
+    differencesRemovedByRewrite: Math.max(0, raw.count - rewritten.count),
+    ...(rewritten.first !== undefined ? { firstDifference: rewritten.first } : {}),
+    ...(rewritten.path !== undefined ? { firstDifferencePath: rewritten.path } : {}),
+    ...(rewritten.oldShape !== undefined ? { oldShape: rewritten.oldShape } : {}),
+    ...(rewritten.newShape !== undefined ? { newShape: rewritten.newShape } : {}),
+  };
+};
+
+export const replayCacheStatus = (
+  replay: ReplayDiagnostics,
+  usage: RelayUsage,
+): RelayRequestRecord["cacheStatus"] => {
+  const withinTtl = replay.baselineAgeMs < replay.cacheTtlMs;
+  const expected = replay.expectedCacheTokens;
+  const substantialWrite = usage.cacheWrite >= 10_000;
+  const poorRead = expected > 0 && usage.cacheRead < expected / 2;
+  if (withinTtl && substantialWrite && poorRead)
+    return replay.rewrittenDifferenceCount > 0 ? "replay_miss" : "provider_miss";
+  if (replay.rewrittenDifferenceCount > 0 && expected > 0 && usage.cacheRead >= expected / 2)
+    return "partial_recovery";
+  return undefined;
 };
 
 // ---- response capture --------------------------------------------------------
@@ -317,7 +526,46 @@ export interface TurnRelayOptions {
   /** Apply the request rewrites of `src/relay-rewrite.ts`. */
   readonly rewrite: boolean;
   readonly dateOverride?: () => boolean;
+  readonly cacheDiagnostics?: () => boolean;
+  readonly replayBaseline?: RelayRequestSnapshot;
 }
+
+const cacheDiagnosticsRoot = (): string => {
+  const configured = process.env.XDG_STATE_HOME?.trim();
+  const state = configured !== undefined && configured.length > 0
+    ? configured
+    : join(homedir(), ".local", "state");
+  return resolve(state, "pi-claude-cli", "cache-diagnostics");
+};
+
+const writeDiagnosticBundle = (options: {
+  readonly label: string;
+  readonly baseline: RelayRequestSnapshot;
+  readonly replayBody: string;
+  readonly receivedBody: string;
+  readonly record: Omit<RelayRequestRecord, "diagnosticBundlePath" | "diagnosticFailure">;
+}): string => {
+  const stamp = new Date().toISOString().replaceAll(":", "-");
+  const directory = resolve(cacheDiagnosticsRoot(), `${stamp}_${options.label}_${options.record.sequence}`);
+  mkdirSync(directory, { recursive: true, mode: 0o700 });
+  writeFileSync(join(directory, "previous.json"), options.baseline.body, { mode: 0o600 });
+  writeFileSync(join(directory, "replay.json"), options.replayBody, { mode: 0o600 });
+  if (options.receivedBody !== options.replayBody)
+    writeFileSync(join(directory, "replay.cli"), options.receivedBody, { mode: 0o600 });
+  writeFileSync(
+    join(directory, "manifest.json"),
+    `${JSON.stringify({
+      createdAt: new Date().toISOString(),
+      previousSequence: options.baseline.sequence,
+      replaySequence: options.record.sequence,
+      replay: options.record.replay,
+      cacheStatus: options.record.cacheStatus,
+      usage: options.record.usage,
+    }, null, 2)}\n`,
+    { mode: 0o600 },
+  );
+  return directory;
+};
 
 /**
  * Start a relay for one CLI process, closed with the scope: open sockets are
@@ -328,6 +576,8 @@ export const startTurnRelay = ({
   dumpRoot,
   rewrite,
   dateOverride,
+  cacheDiagnostics,
+  replayBaseline,
 }: TurnRelayOptions): Effect.Effect<TurnRelay, Error, Scope.Scope> =>
   Effect.gen(function* () {
     const records = yield* Queue.unbounded<RelayRequestRecord>();
@@ -336,6 +586,8 @@ export const startTurnRelay = ({
     const dump = dumpDirectory(dumpRoot, label);
     let sequence = 0;
     let systemMessages: ReadonlyArray<SystemInjection> = [];
+    let latestRequest: RelayRequestSnapshot | undefined;
+    let baselineCompared = false;
 
     const handle = async (request: http.IncomingMessage, response: http.ServerResponse) => {
       const startedAt = Date.now();
@@ -352,12 +604,15 @@ export const startTurnRelay = ({
       let responseBytes = 0;
       let ttfbMs = 0;
       let layout: RequestLayout | undefined;
+      let replay: ReplayDiagnostics | undefined;
       let upstream: http.ClientRequest | undefined;
       let rewriteOutcome: RewriteOutcome | undefined;
       let injected = 0;
       try {
         let body = await readBody(request);
         const received = body;
+        const receivedText = received.toString("utf8");
+        const betas = headerText(request.headers["anthropic-beta"]);
         if (rewrite && path === "/v1/messages") {
           const rewritten = canonicalSessionContext(body.toString("utf8"), dateOverride?.());
           rewriteOutcome = rewritten.outcome;
@@ -368,11 +623,18 @@ export const startTurnRelay = ({
           if (rewritten.outcome === "moved" || injected > 0) body = Buffer.from(text, "utf8");
         }
         requestBytes = body.length;
-        if (path === "/v1/messages")
-          layout = requestLayout(
-            body.toString("utf8"),
-            headerText(request.headers["anthropic-beta"]),
-          );
+        const bodyText = body.toString("utf8");
+        if (path === "/v1/messages") layout = requestLayout(bodyText, betas);
+        if (path === "/v1/messages" && !baselineCompared && replayBaseline !== undefined) {
+          baselineCompared = true;
+          replay = replayRequestDiagnostics({
+            baseline: replayBaseline,
+            receivedBody: receivedText,
+            rewrittenBody: bodyText,
+            betas,
+            nowMillis: startedAt,
+          });
+        }
         if (dump !== undefined) {
           // What was sent, and what the CLI sent when the rewrites changed it.
           const name = `${String(number).padStart(4, "0")}${path.replaceAll("/", "_")}`;
@@ -433,21 +695,65 @@ export const startTurnRelay = ({
             });
         }
         response.end();
-        const captured = streaming ? capture.finish() : {};
+        const captured: {
+          usage?: RelayUsage;
+          stopReason?: string;
+          streamError?: string;
+        } = streaming ? capture.finish() : {};
         const requestId = headerText(upstreamResponse.headers["request-id"]);
-        Queue.offerUnsafe(records, {
+        const cacheStatus = replay !== undefined && captured.usage !== undefined
+          ? replayCacheStatus(replay, captured.usage)
+          : undefined;
+        const completedAtMillis = Date.now();
+        const recordWithoutBundle: Omit<RelayRequestRecord, "diagnosticBundlePath" | "diagnosticFailure"> = {
           ...base,
           status,
           requestBytes,
           responseBytes,
           ttfbMs,
-          durationMs: Date.now() - startedAt,
+          durationMs: completedAtMillis - startedAt,
           ...(requestId.length > 0 ? { requestId } : {}),
           ...(layout !== undefined ? { layout } : {}),
           ...(rewriteOutcome !== undefined ? { rewrite: rewriteOutcome } : {}),
           ...(injected > 0 ? { systemMessages: injected } : {}),
+          ...(replay !== undefined ? { replay } : {}),
+          ...(cacheStatus !== undefined ? { cacheStatus } : {}),
           ...captured,
-        });
+        };
+        let diagnosticBundlePath: string | undefined;
+        let diagnosticFailure: string | undefined;
+        if (
+          cacheStatus === "replay_miss" && cacheDiagnostics?.() === true &&
+          replayBaseline !== undefined
+        ) {
+          try {
+            diagnosticBundlePath = writeDiagnosticBundle({
+              label,
+              baseline: replayBaseline,
+              replayBody: bodyText,
+              receivedBody: receivedText,
+              record: recordWithoutBundle,
+            });
+          } catch (error) {
+            diagnosticFailure = error instanceof Error ? error.message : String(error);
+          }
+        }
+        const record: RelayRequestRecord = {
+          ...recordWithoutBundle,
+          ...(diagnosticBundlePath !== undefined ? { diagnosticBundlePath } : {}),
+          ...(diagnosticFailure !== undefined ? { diagnosticFailure } : {}),
+        };
+        if (path === "/v1/messages" && status >= 200 && status < 300) {
+          latestRequest = {
+            body: bodyText,
+            receivedBody: receivedText,
+            layout,
+            completedAtMillis,
+            sequence: number,
+            ...(captured.usage !== undefined ? { usage: captured.usage } : {}),
+          };
+        }
+        Queue.offerUnsafe(records, record);
       } catch (error) {
         const failure = error instanceof Error ? error.message || error.name : "UnknownError";
         if (!response.headersSent) response.writeHead(502).end();
@@ -488,6 +794,7 @@ export const startTurnRelay = ({
     return {
       baseUrl: `http://127.0.0.1:${port}${route}`,
       records,
+      latestRequest: () => latestRequest,
       setSystemMessages: (injections) => {
         systemMessages = injections;
       },

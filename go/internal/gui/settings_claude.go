@@ -2,6 +2,7 @@ package gui
 
 import (
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -67,6 +68,13 @@ func (a *app) claudePanel(c *ui.Context) {
 		if stats := p.SessionStats; stats != nil && !a.claudeStatusError {
 			text(c, fmt.Sprintf("Live processes: %d · Active turns: %d", stats.LiveProcesses, stats.ActiveTurns), 12, ink)
 			text(c, fmt.Sprintf("Parked: %d idle · %d waiting for tool results", stats.ParkedIdle, stats.ParkedWaitingForTools), 12, muted)
+			sectionLabel(c, "PROCESSES")
+			if len(stats.Processes) == 0 {
+				text(c, "No live Claude Code processes.", 11, muted)
+			}
+			for _, process := range stats.Processes {
+				claudeProcessRow(c, process)
+			}
 		} else {
 			text(c, "Live activity unavailable.", 12, muted)
 		}
@@ -74,33 +82,91 @@ func (a *app) claudePanel(c *ui.Context) {
 			text(c, "Session settings are unavailable on this backend.", 12, muted)
 			return
 		}
-		blocked := a.claudeStatusError || p.SessionsBusy == nil || *p.SessionsBusy
+		unavailable := a.claudeStatusError || p.SessionsBusy == nil
+		blocked := unavailable || *p.SessionsBusy
 		if blocked {
 			ui.Row(c).FillWidth().Padding(8).Radius(6).Background(panel).Children(func() {
-				if a.claudeStatusError || p.SessionsBusy == nil {
+				if unavailable {
 					text(c, "Unable to verify conversation activity. Refresh or reconnect before changing session settings.", 12, warning)
 				} else {
-					text(c, "Wait for active conversations, tool calls, and queued messages to finish before changing session settings.", 12, warning)
+					text(c, "Wait for active conversations, tool calls, and queued messages to finish before changing process retention settings.", 12, warning)
 				}
 			})
 		}
 		a.providerSessions(c, p.Id, *p.Sessions, blocked)
 		if p.Sessions.DateOverride != nil {
 			ui.Row(c.Key("date-override")).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-				text(c, "Date reminder override (experimental)", 12, ink).Grow(1)
+				text(c, "Stabilize date reminders on replay (experimental)", 12, ink).Grow(1)
 				enabled := *p.Sessions.DateOverride
 				label := "Off"
 				if enabled {
 					label = "On"
 				}
-				if action(c, label, blocked || a.modelsLoading) {
+				if action(c, label, unavailable || a.modelsLoading) {
 					next := *p.Sessions
 					value := !enabled
 					next.DateOverride = &value
 					a.setProviderSessions(p.Id, next)
 				}
 			})
-			text(c, "Moves a date-shaped reminder out of matching replayed tool results when relay rewriting is enabled. It can mistake tool output for a reminder; cache benefit is unverified.", 11, muted)
+			text(c, "Keeps Claude Code's date-only reminder in the same prompt position after a process replay, preventing one known class of cache misses. Other replay differences can still miss. Detection is conservative but may mistake matching tool output for a reminder.", 11, muted)
 		}
+		if p.Sessions.CacheDiagnostics != nil {
+			ui.Row(c.Key("cache-diagnostics")).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+				text(c, "Capture prompt-cache mismatch bundles", 12, ink).Grow(1)
+				enabled := *p.Sessions.CacheDiagnostics
+				label := "Off"
+				if enabled {
+					label = "On"
+				}
+				if action(c, label, unavailable || a.modelsLoading) {
+					next := *p.Sessions
+					value := !enabled
+					next.CacheDiagnostics = &value
+					a.setProviderSessions(p.Id, next)
+				}
+			})
+			text(c, "On a confirmed in-TTL replay miss, saves only the previous and replayed requests plus a manifest. Bundles contain exact prompt and tool content; the warning log prints their selectable absolute path.", 11, muted)
+		}
+	})
+}
+
+func claudeProcessRow(c *ui.Context, process protocol.ProviderProcessInfo) {
+	title := "Claude Code process"
+	if process.ConversationTitle != nil && *process.ConversationTitle != "" {
+		title = *process.ConversationTitle
+	} else if process.ConversationId != nil && *process.ConversationId != "" {
+		title = "Conversation " + *process.ConversationId
+	} else if base := filepath.Base(process.Cwd); base != "." && base != string(filepath.Separator) {
+		title = base
+	}
+	state := map[string]string{
+		"active":           "Active",
+		"parked_idle":      "Parked",
+		"waiting_for_tool": "Waiting for tool",
+		"retiring":         "Retiring",
+	}[string(process.State)]
+	if state == "" {
+		state = string(process.State)
+	}
+	age := "running " + backgroundDuration(int64(process.StartedAt), nil)
+	if process.ParkedAt != nil {
+		age = "parked " + backgroundDuration(int64(*process.ParkedAt), nil)
+	}
+	session := process.CliSessionId
+	if len(session) > 8 {
+		session = session[:8]
+	}
+	chat := ""
+	if process.ConversationId != nil && *process.ConversationId != "" {
+		chat = " · chat " + *process.ConversationId
+	}
+	ui.Column(c.Key(fmt.Sprintf("claude-process-%d", process.Pid))).Gap(2).Padding(7, 8).Radius(6).Background(panel).Children(func() {
+		ui.Row(c).Gap(8).Children(func() {
+			text(c, clean(title), 12, ink).Grow(1).SingleLine()
+			text(c, state, 11, muted).NoWrap()
+		})
+		text(c, clean(process.Cwd), 11, muted).SingleLine()
+		text(c, fmt.Sprintf("%s · PID %d · %s · session %s%s", clean(process.Model), process.Pid, age, session, chat), 11, muted).SingleLine()
 	})
 }

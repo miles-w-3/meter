@@ -305,10 +305,21 @@ export function structuredReplay(
       const id = ids.toClaude(message.toolCallId);
       const content = textAndImageBlocks(message.content);
       if (unanswered.delete(id)) {
+        // Match Claude Code's live result serialization. It substitutes a
+        // named placeholder for no output, and flattens multiple text-only
+        // blocks with one newline between them. Keeping pi's semantic block
+        // form here changes the replayed API request and breaks prompt-cache
+        // prefixes after a process respawn.
+        const replayContent =
+          content.length === 0
+            ? `(${claudeToolName(message.toolName)} completed with no output)`
+            : content.length > 1 && content.every((block) => block.type === "text")
+              ? content.map((block) => block.type === "text" ? block.text : "").join("\n")
+              : content;
         userContent().push({
           tool_use_id: id,
           type: "tool_result",
-          content: content.length > 0 ? content : [{ type: "text", text: "" }],
+          content: replayContent,
           ...(message.isError ? { is_error: true as const } : {}),
         });
       } else {

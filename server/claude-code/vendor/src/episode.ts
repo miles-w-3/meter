@@ -60,6 +60,7 @@ import { RuntimeDirectory } from "./runtime-directory.ts";
 import { providerThinkingLevel, resolveCliThinking } from "./thinking-config.ts";
 import { isHandoffClaudeTool } from "./tool-mapping.ts";
 import { recordSpanEvent } from "./tracing.ts";
+import type { RelayRequestSnapshot } from "./turn-relay.ts";
 import {
   isChargedToUsageCredits,
   usageCreditsAllowed,
@@ -92,6 +93,8 @@ const takesMidConversationSystemMessages = (model: Model<Api>): boolean => {
 export type EpisodeOptions = SimpleStreamOptions & {
   /** Working directory of the CLI process; pi's own when absent. */
   readonly cwd?: string;
+  /** Meter conversation that owns this provider session. */
+  readonly conversationId?: string;
 };
 
 /** One pi model call. */
@@ -204,6 +207,8 @@ export const runEpisode = Effect.fn("episode", { root: true })(function* (input:
   const borrowed = yield* Ref.make(Option.none<IClaudeProcess>());
   /** This call's claim on its pi session's place in the pool; none parks nothing. */
   let lease = Option.none<SessionLease>();
+  /** Previous process request retained by the pool for a spawned replay. */
+  let replayBaseline = Option.none<RelayRequestSnapshot>();
 
   /**
    * Keep the subscription's limit status on pi's message, and end the
@@ -242,6 +247,8 @@ export const runEpisode = Effect.fn("episode", { root: true })(function* (input:
     return yield* pool
       .launch({
         cliSessionId,
+        piSessionId: Option.getOrUndefined(piSessionId),
+        conversationId: options.conversationId,
         modelId: model.id,
         systemPromptFile,
         cwd,
@@ -252,6 +259,8 @@ export const runEpisode = Effect.fn("episode", { root: true })(function* (input:
         traceRawWire: config.traceWireDetail === "raw",
         relay: config.relay,
         dateOverride: config.dateOverride,
+        cacheDiagnostics: config.cacheDiagnostics,
+        replayBaseline: Option.getOrUndefined(replayBaseline),
         relayDump: config.relayDump,
       })
       .pipe(
@@ -271,6 +280,7 @@ export const runEpisode = Effect.fn("episode", { root: true })(function* (input:
             Effect.gen(function* () {
               yield* Ref.set(borrowed, taken.process);
               lease = taken.lease;
+              replayBaseline = taken.replayBaseline;
               if (Option.isSome(taken.lease)) {
                 const held = taken.lease.value;
                 yield* Effect.addFinalizer(() => pool.endLease(held));

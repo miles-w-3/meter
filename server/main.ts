@@ -24,6 +24,7 @@ import { discoverHistoryTree } from "./tree.ts";
 import { dictation } from "./dictation.ts";
 import { InvalidLayout, LayoutConflict, Workspaces } from "./workspaces.ts";
 import { BackgroundJobs, type BackgroundNotice } from "./background-jobs.ts";
+import { userAgentInstructions } from "./agent-prompt.ts";
 
 process.umask(0o077);
 // Prefer longer prompt-cache retention when the provider supports it.
@@ -170,6 +171,18 @@ async function titleFor(conversation: Conversation, id: string) {
   return title;
 }
 
+async function processConversationTitle(id: string): Promise<string | undefined> {
+  const saved = workspaces.conversationTitle(id);
+  if (saved !== undefined) return saved;
+  const cached = titles.get(id);
+  if (cached !== undefined) return cached;
+  try {
+    return await titleFor(await conversationFor(id), id);
+  } catch {
+    return undefined;
+  }
+}
+
 async function metadata(conversation: Conversation): Promise<z.infer<typeof wire.conversation>> {
   const agent = await conversation.agent(context);
   const id = String(conversation.id);
@@ -275,7 +288,16 @@ async function inventory(): Promise<z.infer<typeof wire.modelInventory>> {
     const enabled = plugin?.enabled?.();
     const sessions = plugin?.sessions?.get();
     const busy = sessions ? sessionsBusy : undefined;
-    const sessionStats = enabled ? await plugin?.sessionStats?.().catch(() => undefined) : undefined;
+    const rawSessionStats = enabled ? await plugin?.sessionStats?.().catch(() => undefined) : undefined;
+    const sessionStats = rawSessionStats === undefined ? undefined : {
+      ...rawSessionStats,
+      processes: await Promise.all(rawSessionStats.processes.map(async (process) => ({
+        ...process,
+        ...(process.conversationId !== undefined
+          ? { conversationTitle: await processConversationTitle(process.conversationId) }
+          : {}),
+      }))),
+    };
     if (enabled === false) return { id: item.id, name: item.name, methods, status: "unconfigured", source: "Disabled", externalAuth, catalogSource, enabled, sessions, sessionsBusy: busy, sessionStats };
     try {
       if (plugin?.externalAuth) {
@@ -312,8 +334,13 @@ async function changeProviderSessions(value: z.infer<typeof providerSessions>) {
   if (!plugin?.sessions) throw new Problem(404, "not_found", "Provider sessions are unavailable");
   const operation = providerSettingTail.then(async () => {
     await withSessionGate(async () => {
-      if (await conversationsBusy()) throw new Problem(409, "busy", "Wait for active conversations and queued messages to finish before changing session settings");
       const previous = plugin.sessions!.get();
+      const processLimitsChanged =
+        previous.keepaliveMinutes !== value.keepaliveMinutes ||
+        previous.toolWaitMinutes !== value.toolWaitMinutes ||
+        previous.maxParked !== value.maxParked;
+      if (processLimitsChanged && await conversationsBusy())
+        throw new Problem(409, "busy", "Wait for active conversations and queued messages to finish before changing process retention settings");
       try {
         await plugin.sessions!.set(value);
         workspaces.setProviderSessions(claudeProviderId, value);
@@ -513,8 +540,9 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (selection) validateSelection(selection);
     if (projectId && !workspaces.projectExists(projectId)) throw new Problem(404, "not_found", "Project not found");
     const defaults = currentDefaults();
+    const instructions = await userAgentInstructions(workspaces.toolSettings().userAgentsMd);
     const conversation = await harness.createConversation({
-      ownership: { kind: "ownerless" }, agent: { cwd: await canonicalCwd(cwd), model: selection?.model ?? defaults.model ?? undefined, thinkingLevel: selection?.thinkingLevel ?? defaults.thinkingLevel ?? undefined },
+      ownership: { kind: "ownerless" }, agent: { cwd: await canonicalCwd(cwd), model: selection?.model ?? defaults.model ?? undefined, thinkingLevel: selection?.thinkingLevel ?? defaults.thinkingLevel ?? undefined, instructions },
     }, context);
     if (projectId) workspaces.associate(String(conversation.id), projectId);
     return reply(res, 201, await metadata(conversation));

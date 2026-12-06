@@ -126,6 +126,7 @@ export class WebSearch {
     return {
       webFetch: settings.webFetch,
       showThinking: settings.showThinking,
+      userAgentsMd: settings.userAgentsMd,
       computedDiffs: settings.computedDiffs,
       diffLayout: settings.diffLayout, diffInline: settings.diffInline,
       webSearch: {

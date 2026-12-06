@@ -21,6 +21,8 @@ mkdir -p .bin
 node scripts/auth-test.mjs
 node scripts/models-test.mjs
 node scripts/claude-relay-date-test.ts
+node scripts/claude-cache-diagnostics-test.ts
+node scripts/claude-replay-cache-test.ts
 node scripts/claude-provider-test.mjs
 node scripts/claude-pool-race-test.mjs
 node scripts/claude-inventory-test.mjs

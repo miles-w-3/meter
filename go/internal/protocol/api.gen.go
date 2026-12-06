@@ -232,6 +232,30 @@ func (e ProviderInfoStatus) Valid() bool {
 	}
 }
 
+// Defines values for ProviderProcessInfoState.
+const (
+	Active         ProviderProcessInfoState = "active"
+	ParkedIdle     ProviderProcessInfoState = "parked_idle"
+	Retiring       ProviderProcessInfoState = "retiring"
+	WaitingForTool ProviderProcessInfoState = "waiting_for_tool"
+)
+
+// Valid indicates whether the value is a known member of the ProviderProcessInfoState enum.
+func (e ProviderProcessInfoState) Valid() bool {
+	switch e {
+	case Active:
+		return true
+	case ParkedIdle:
+		return true
+	case Retiring:
+		return true
+	case WaitingForTool:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for QueuedBackgroundMode.
 const (
 	QueuedBackgroundModeExit    QueuedBackgroundMode = "exit"
@@ -893,16 +917,34 @@ type ProviderInfoCatalogSource string
 // ProviderInfoStatus defines model for ProviderInfo.Status.
 type ProviderInfoStatus string
 
+// ProviderProcessInfo defines model for ProviderProcessInfo.
+type ProviderProcessInfo struct {
+	CliSessionId      string                   `json:"cliSessionId"`
+	ConversationId    *string                  `json:"conversationId,omitempty"`
+	ConversationTitle *string                  `json:"conversationTitle,omitempty"`
+	Cwd               string                   `json:"cwd"`
+	Model             string                   `json:"model"`
+	ParkedAt          *int                     `json:"parkedAt,omitempty"`
+	Pid               int                      `json:"pid"`
+	StartedAt         int                      `json:"startedAt"`
+	State             ProviderProcessInfoState `json:"state"`
+}
+
+// ProviderProcessInfoState defines model for ProviderProcessInfo.State.
+type ProviderProcessInfoState string
+
 // ProviderSessionStats defines model for ProviderSessionStats.
 type ProviderSessionStats struct {
-	ActiveTurns           int `json:"activeTurns"`
-	LiveProcesses         int `json:"liveProcesses"`
-	ParkedIdle            int `json:"parkedIdle"`
-	ParkedWaitingForTools int `json:"parkedWaitingForTools"`
+	ActiveTurns           int                   `json:"activeTurns"`
+	LiveProcesses         int                   `json:"liveProcesses"`
+	ParkedIdle            int                   `json:"parkedIdle"`
+	ParkedWaitingForTools int                   `json:"parkedWaitingForTools"`
+	Processes             []ProviderProcessInfo `json:"processes"`
 }
 
 // ProviderSessions defines model for ProviderSessions.
 type ProviderSessions struct {
+	CacheDiagnostics *bool `json:"cacheDiagnostics,omitempty"`
 	DateOverride     *bool `json:"dateOverride,omitempty"`
 	KeepaliveMinutes int   `json:"keepaliveMinutes"`
 	MaxParked        int   `json:"maxParked"`
@@ -1064,6 +1106,7 @@ type ToolSettingsChange struct {
 	DiffInline    *DiffInline `json:"diffInline,omitempty"`
 	DiffLayout    *DiffLayout `json:"diffLayout,omitempty"`
 	ShowThinking  *bool       `json:"showThinking,omitempty"`
+	UserAgentsMd  *bool       `json:"userAgentsMd,omitempty"`
 	WebFetch      *struct {
 		Enabled *bool `json:"enabled,omitempty"`
 	} `json:"webFetch,omitempty"`
@@ -1079,6 +1122,7 @@ type ToolsStatus struct {
 	DiffInline    DiffInline `json:"diffInline"`
 	DiffLayout    DiffLayout `json:"diffLayout"`
 	ShowThinking  *bool      `json:"showThinking,omitempty"`
+	UserAgentsMd  *bool      `json:"userAgentsMd,omitempty"`
 	WebFetch      *struct {
 		Enabled bool `json:"enabled"`
 	} `json:"webFetch,omitempty"`

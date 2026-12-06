@@ -55,6 +55,8 @@ export interface IProviderConfig {
   readonly traceWireDetail: TraceWireDetail;
   readonly relay: RelayMode;
   readonly dateOverride?: () => boolean;
+  /** Save exact old/new messages only when a replay causes an in-TTL cache miss. */
+  readonly cacheDiagnostics?: () => boolean;
   /** `PI_CLAUDE_CLI_RELAY_DUMP`: a directory for relayed request bodies (content!). */
   readonly relayDump: Option.Option<string>;
 }

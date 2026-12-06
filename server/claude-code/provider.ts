@@ -32,7 +32,11 @@ export function createClaudeProvider(bridge: ClaudeCwdBridge, initiallyEnabled =
   const runtime = () => loaded ??= Promise.all([
     import("./vendor/src/provider-runtime.ts"), import("./vendor/src/provider-config.ts"),
   ]).then(([module, config]) => module.startProviderRuntime(module.providerLayerWith(
-    config.providerConfigLayerWith({ poolLimits: () => config.poolLimitsFromMinutes(sessions), dateOverride: () => sessions.dateOverride === true }),
+    config.providerConfigLayerWith({
+      poolLimits: () => config.poolLimitsFromMinutes(sessions),
+      dateOverride: () => sessions.dateOverride === true,
+      cacheDiagnostics: () => sessions.cacheDiagnostics === true,
+    }),
   )));
   const stream = (model: Model<Api>, context: TranscriptContext, options?: SimpleStreamOptions) => {
     const events = createAssistantMessageEventStream();
@@ -41,8 +45,8 @@ export function createClaudeProvider(bridge: ClaudeCwdBridge, initiallyEnabled =
         if (!enabled) throw new Error("Claude Code provider is disabled");
         // Compaction bypasses the generation hook; do not reuse a stale mapping.
         if (options?.cacheRetention === "none") throw new Error("Claude Code compaction is not supported by the cwd bridge");
-        const cwd = bridge.take(options?.sessionId);
-        if (!isAbsolute(cwd) || !(await stat(cwd)).isDirectory()) throw new Error("Claude Code conversation cwd is not an accessible absolute directory");
+        const route = bridge.take(options?.sessionId);
+        if (!isAbsolute(route.cwd) || !(await stat(route.cwd)).isDirectory()) throw new Error("Claude Code conversation cwd is not an accessible absolute directory");
         const activeRuntime = await runtime();
         if (!enabled) throw new Error("Claude Code provider is disabled");
         // A request already running when disabled may finish, but must not leave
@@ -51,7 +55,11 @@ export function createClaudeProvider(bridge: ClaudeCwdBridge, initiallyEnabled =
         void events.result().then(() => {
           if (epoch !== startedAt) void activeRuntime.retireSession(options?.sessionId);
         });
-        activeRuntime.startEpisode(events, model, context, { ...options, cwd });
+        activeRuntime.startEpisode(events, model, context, {
+          ...options,
+          cwd: route.cwd,
+          conversationId: route.conversationId,
+        });
         activeTurns++;
         void events.result().then(() => { activeTurns--; });
       } catch (error) {
@@ -97,11 +105,20 @@ export function createClaudeProvider(bridge: ClaudeCwdBridge, initiallyEnabled =
   return { provider, needsConversationCwd: true, catalogSource: () => source,
     enabled: () => enabled,
     sessionStats: async () => ({
-      ...(loaded ? await (await loaded).stats() : { liveProcesses: 0, parkedIdle: 0, parkedWaitingForTools: 0 }),
+      ...(loaded ? await (await loaded).stats() : {
+        liveProcesses: 0,
+        parkedIdle: 0,
+        parkedWaitingForTools: 0,
+        processes: [],
+      }),
       activeTurns,
     }),
     sessions: {
-      get: () => ({ ...sessions, dateOverride: sessions.dateOverride === true }),
+      get: () => ({
+        ...sessions,
+        dateOverride: sessions.dateOverride === true,
+        cacheDiagnostics: sessions.cacheDiagnostics === true,
+      }),
       set: async (value: ProviderSessions) => {
         sessions = { ...value };
         if (loaded) await (await loaded).reconfigurePool();

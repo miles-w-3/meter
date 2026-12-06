@@ -417,7 +417,12 @@ export type CliUserContentBlock =
        */
       readonly tool_use_id: string;
       readonly type: "tool_result";
-      readonly content: ReadonlyArray<CliTextOrImageBlock>;
+      /**
+       * Claude Code writes an empty live result as a placeholder string and
+       * flattens multiple text blocks with one newline between them. A replay
+       * must preserve that wire form for prompt-cache parity.
+       */
+      readonly content: string | ReadonlyArray<CliTextOrImageBlock>;
       readonly is_error?: true;
     };
 

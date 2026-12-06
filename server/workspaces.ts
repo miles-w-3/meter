@@ -106,12 +106,13 @@ export class Workspaces {
     });
   }
 
-  updateToolSettings({ webFetch, webSearch: change, showThinking, computedDiffs, diffLayout, diffInline }: z.infer<typeof toolSettingsChange>) {
+  updateToolSettings({ webFetch, webSearch: change, showThinking, userAgentsMd, computedDiffs, diffLayout, diffInline }: z.infer<typeof toolSettingsChange>) {
     const value = this.toolSettings();
     if (webFetch?.enabled !== undefined) value.webFetch.enabled = webFetch.enabled;
     if (change?.enabled !== undefined) value.webSearch.enabled = change.enabled;
     if (change?.provider) value.webSearch.providers[change.provider.id] = change.provider.enabled;
     if (showThinking !== undefined) value.showThinking = showThinking;
+    if (userAgentsMd !== undefined) value.userAgentsMd = userAgentsMd;
     if (computedDiffs !== undefined) value.computedDiffs = computedDiffs;
     if (diffLayout !== undefined) value.diffLayout = diffLayout;
     if (diffInline !== undefined) value.diffInline = diffInline;

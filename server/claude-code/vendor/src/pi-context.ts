@@ -310,11 +310,15 @@ export function structuredReplay(
         // blocks with one newline between them. Keeping pi's semantic block
         // form here changes the replayed API request and breaks prompt-cache
         // prefixes after a process respawn.
+        const textOnly = content.every((block) => block.type === "text");
+        const flattenedText = textOnly
+          ? content.map((block) => block.type === "text" ? block.text : "").join("\n")
+          : undefined;
         const replayContent =
-          content.length === 0
+          content.length === 0 || (flattenedText !== undefined && flattenedText.trim().length === 0)
             ? `(${claudeToolName(message.toolName)} completed with no output)`
-            : content.length > 1 && content.every((block) => block.type === "text")
-              ? content.map((block) => block.type === "text" ? block.text : "").join("\n")
+            : content.length > 1 && flattenedText !== undefined
+              ? flattenedText
               : content;
         userContent().push({
           tool_use_id: id,

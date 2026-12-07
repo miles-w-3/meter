@@ -45,6 +45,17 @@ assert.equal(
 assert.equal(
   toolResultContent([
     user("start"),
+    assistantTool("call-whitespace", "bash"),
+    result("call-whitespace", "bash", [{ type: "text", text: "\n\n" }]),
+    user("continue"),
+  ]),
+  "(mcp__custom-tools__bash completed with no output)",
+  "a whitespace-only replayed result uses Claude Code's live placeholder",
+);
+
+assert.equal(
+  toolResultContent([
+    user("start"),
     assistantTool("call-error", "bash"),
     result("call-error", "bash", [
       { type: "text", text: "Unauthorized\n" },

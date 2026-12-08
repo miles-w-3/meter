@@ -23,7 +23,7 @@ func (m *Model) focusTranscript() {
 
 func (m *Model) resizeComposer() {
 	m.draft.SetStyles(textarea.Styles{
-		Focused: textarea.StyleState{Prompt: m.colors.moss, Text: m.colors.fog, Placeholder: m.colors.faint, Selection: m.colors.moss.Reverse(!m.plain)},
+		Focused: textarea.StyleState{Prompt: m.colors.accent, Text: m.colors.fog, Placeholder: m.colors.faint, Selection: m.colors.accent.Reverse(!m.plain)},
 		Blurred: textarea.StyleState{Prompt: m.colors.faint, Text: m.colors.fog, Placeholder: m.colors.faint},
 	})
 	capacity, _, _ := composerLayout(m.height)

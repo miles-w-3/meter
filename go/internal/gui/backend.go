@@ -23,6 +23,10 @@ type BackendControls struct {
 	DictationStatus     func(string) string
 	LoadAgentPath       func() (string, error)
 	SaveAgentPath       func(string) error
+	// SaveTheme remembers the palette chosen in Settings. ThemeOverride names
+	// the flag or variable that chose this launch's palette, if one did.
+	SaveTheme     func(string) error
+	ThemeOverride string
 }
 
 func (a *app) applyBackendInfo(info protocol.ServerInfo) {
@@ -64,6 +68,7 @@ func (a *app) backendPanel(c *ui.Context) {
 			ui.Row(c).Height(470).Gap(20).AlignItems(ui.Stretch).Children(func() {
 				ui.Column(c).Width(145).Gap(4).Children(func() {
 					a.settingsItem(c, "backend", "Backend status")
+					a.settingsItem(c, "appearance", "Appearance")
 					a.settingsItem(c, "models", "Models")
 					if _, ok := a.claudeProvider(); ok {
 						a.settingsItem(c, "claude", "Claude Code")
@@ -76,6 +81,8 @@ func (a *app) backendPanel(c *ui.Context) {
 				ui.Box(c).Width(1).Background(theme.Border)
 				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 					switch a.settingsSection {
+					case "appearance":
+						a.appearancePanel(c)
 					case "models":
 						a.modelsPanel(c)
 					case "claude":

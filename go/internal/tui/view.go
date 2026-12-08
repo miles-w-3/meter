@@ -19,29 +19,50 @@ import (
 )
 
 type terminalTheme struct {
-	fog, user, muted, faint, moss, warning, rain, errorStyle  lip.Style
-	tool                                                      lip.Style
-	frameBackground, transcriptBackground, composerBackground string
-	userBackground, toolBackground                            string
-	version                                                   int
-	profile                                                   colorprofile.Profile
-	plain                                                     bool
+	fog, user, muted, faint, accent, warning, info, errorStyle lip.Style
+	tool                                                       lip.Style
+	frameBackground, transcriptBackground, composerBackground  string
+	userBackground, toolBackground                             string
+	swatches                                                   swatches
+	version                                                    int
+	profile                                                    colorprofile.Profile
+	plain                                                      bool
+}
+
+// A swatch is a palette color with its stand-in on 16-color terminals, so
+// the fallback follows the color's job even where two jobs share a hue.
+type swatch struct{ hex, ansi string }
+
+type swatches struct {
+	text, user, tool, muted, faint, accent, warning, info, danger swatch
+}
+
+func paletteSwatches(p *theme.Palette) swatches {
+	return swatches{
+		text: swatch{p.Text, "7"}, user: swatch{p.UserText, "7"}, tool: swatch{p.ToolText, "6"},
+		muted: swatch{p.Muted, "8"}, faint: swatch{p.Faint, "8"},
+		accent: swatch{p.Accent, "2"}, warning: swatch{p.Warning, "3"}, info: swatch{p.Info, "6"},
+		danger: swatch{p.Danger, "1"},
+	}
 }
 
 func (t *terminalTheme) set(plain, transparent bool, profile colorprofile.Profile) {
+	p := theme.Active()
 	t.version++
 	t.plain, t.profile = plain, profile
-	t.fog, t.user = t.fg(theme.Fog), t.fg(theme.UserText)
-	t.tool = t.fg(theme.ToolText)
-	t.muted, t.faint = t.fg(theme.Muted), t.fg(theme.Faint)
-	t.moss, t.warning, t.rain, t.errorStyle = t.fg(theme.Moss), t.fg(theme.Chanterelle), t.fg(theme.Rain), t.fg(theme.Madrone)
+	s := paletteSwatches(p)
+	t.swatches = s
+	t.fog, t.user = t.fg(s.text), t.fg(s.user)
+	t.tool = t.fg(s.tool)
+	t.muted, t.faint = t.fg(s.muted), t.fg(s.faint)
+	t.accent, t.warning, t.info, t.errorStyle = t.fg(s.accent), t.fg(s.warning), t.fg(s.info), t.fg(s.danger)
 	t.frameBackground, t.transcriptBackground, t.composerBackground = "", "", ""
 	t.userBackground, t.toolBackground = "", ""
 	if !plain && !transparent && profile == colorprofile.TrueColor {
-		t.frameBackground = background(theme.Background)
-		t.transcriptBackground = background(theme.Surface)
-		t.composerBackground = background(theme.Panel)
-		t.userBackground = background(theme.Panel)
+		t.frameBackground = background(p.Background)
+		t.transcriptBackground = background(p.Surface)
+		t.composerBackground = background(p.Panel)
+		t.userBackground = background(p.Panel)
 		t.toolBackground = ""
 	}
 }
@@ -69,58 +90,46 @@ func paintBackground(line, bg string) string {
 	return bg + strings.NewReplacer("\x1b[m", "\x1b[m"+bg, "\x1b[0m", "\x1b[0m"+bg, "\x1b[49m", bg).Replace(line) + "\x1b[m"
 }
 
-func (t terminalTheme) color(hex string) string {
+func (t terminalTheme) color(s swatch) string {
 	if t.profile == colorprofile.ANSI {
-		switch hex {
-		case theme.Moss:
-			return "2"
-		case theme.Chanterelle:
-			return "3"
-		case theme.Rain, theme.ToolText:
-			return "6"
-		case theme.Madrone:
-			return "1"
-		case theme.Faint, theme.Muted:
-			return "8"
-		default:
-			return "7"
-		}
+		return s.ansi
 	}
-	return hex
+	return s.hex
 }
 
-func (t terminalTheme) fg(hex string) lip.Style {
-	s := lip.NewStyle()
+func (t terminalTheme) fg(s swatch) lip.Style {
+	st := lip.NewStyle()
 	if !t.plain {
-		s = s.Foreground(lip.Color(t.color(hex)))
+		st = st.Foreground(lip.Color(t.color(s)))
 	}
-	return s
+	return st
 }
 
 func (t terminalTheme) markdown(width int) *glamour.TermRenderer {
 	if width < 8 {
 		return nil
 	}
-	color := func(hex string) *string {
+	s := t.swatches
+	color := func(sw swatch) *string {
 		if t.plain {
 			return nil
 		}
-		value := t.color(hex)
+		value := t.color(sw)
 		return &value
 	}
 	bold := !t.plain
 	indent := uint(2)
 	rule := t.faint.Render("│ ")
 	style := gstyle.StyleConfig{
-		Document:    gstyle.StyleBlock{StylePrimitive: gstyle.StylePrimitive{Color: color(theme.Fog)}},
-		Heading:     gstyle.StyleBlock{StylePrimitive: gstyle.StylePrimitive{Color: color(theme.Moss), Bold: &bold}},
-		Link:        gstyle.StylePrimitive{Color: color(theme.Rain)},
-		LinkText:    gstyle.StylePrimitive{Color: color(theme.Rain)},
+		Document:    gstyle.StyleBlock{StylePrimitive: gstyle.StylePrimitive{Color: color(s.text)}},
+		Heading:     gstyle.StyleBlock{StylePrimitive: gstyle.StylePrimitive{Color: color(s.accent), Bold: &bold}},
+		Link:        gstyle.StylePrimitive{Color: color(s.info)},
+		LinkText:    gstyle.StylePrimitive{Color: color(s.info)},
 		Strong:      gstyle.StylePrimitive{Bold: &bold},
 		Item:        gstyle.StylePrimitive{BlockPrefix: "• "},
 		Enumeration: gstyle.StylePrimitive{BlockPrefix: ". "},
 		List:        gstyle.StyleList{LevelIndent: 2},
-		Code:        gstyle.StyleBlock{StylePrimitive: gstyle.StylePrimitive{Color: color(theme.Faint)}},
+		Code:        gstyle.StyleBlock{StylePrimitive: gstyle.StylePrimitive{Color: color(s.faint)}},
 		CodeBlock: gstyle.StyleCodeBlock{StyleBlock: gstyle.StyleBlock{
 			Indent:         &indent,
 			StylePrimitive: gstyle.StylePrimitive{BlockPrefix: codeStart + "\n", BlockSuffix: codeEnd},
@@ -128,7 +137,7 @@ func (t terminalTheme) markdown(width int) *glamour.TermRenderer {
 		BlockQuote: gstyle.StyleBlock{Indent: &indent, IndentToken: &rule},
 	}
 	if t.transcriptBackground != "" {
-		surface, panel := theme.Surface, theme.Panel
+		surface, panel := theme.Active().Surface, theme.Active().Panel
 		style.Document.BackgroundColor = &surface
 		style.Code.BackgroundColor = &panel
 	}
@@ -248,7 +257,7 @@ func (m *Model) View() tea.View {
 
 func (m *Model) header(width int) string {
 	c := m.colors
-	label := c.moss.Render("meter") + "  " + c.fog.Render(m.itemFor(m.conversation).crumb())
+	label := c.accent.Render("meter") + "  " + c.fog.Render(m.itemFor(m.conversation).crumb())
 	if m.reconnecting {
 		return columns(label, c.warning.Render("○ reconnecting"), width)
 	}
@@ -285,7 +294,7 @@ func (m *Model) viewport(f frame) []string {
 			body = "  " + c.faint.Render("◴  "+clean(m.conversation.Cwd))
 		}
 		if t.unseen && i == len(lines)-1 && f.width >= 20 {
-			body = columns(body, c.moss.Render("↓ new output · G"), f.width)
+			body = columns(body, c.accent.Render("↓ new output · G"), f.width)
 		}
 		if bg != "" {
 			body = ansi.Truncate(body, f.width, "")
@@ -313,7 +322,7 @@ func (m *Model) toolGutter(b Block, selected bool) string {
 		state = c.errorStyle.Render("✗")
 	case "running":
 		// Steady: the meter's sweep already shows that the turn is working.
-		state = c.rain.Render("○")
+		state = c.info.Render("○")
 	case "pending":
 		state = c.faint.Render("○")
 	}
@@ -415,7 +424,7 @@ func columns(left, right string, width int) string {
 	return left + strings.Repeat(" ", max(0, remain-ansi.StringWidth(left))) + right
 }
 
-// contextMeter draws context fill, with the generation sweep's cell in Rain
+// contextMeter draws context fill, with the generation sweep's cell in Info
 // when sweep is a cell; -1 draws no sweep.
 func (t terminalTheme) contextMeter(percent float64, sweep int) string {
 	steps := int(math.Ceil(percent * theme.MeterCells / 100))
@@ -431,7 +440,7 @@ func (t terminalTheme) contextMeter(percent float64, sweep int) string {
 		case i == sweep && t.plain:
 			meter.WriteString("█") // Without color, a shape marks the sweep.
 		case i == sweep:
-			meter.WriteString(t.rain.Bold(true).Render("━"))
+			meter.WriteString(t.info.Bold(true).Render("━"))
 		case i < steps:
 			meter.WriteString(fill.Render("━"))
 		default:

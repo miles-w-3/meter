@@ -153,6 +153,8 @@ type app struct {
 	backendNotice                     string
 	backendOnline                     bool
 	settingsSection                   string
+	themeChoice                       int
+	themeError                        string
 	dictationEngineLoaded             bool
 	dictationEngineDraft              string
 	dictationEngineSaved              string
@@ -200,6 +202,8 @@ func Run(parent context.Context, api *client.Client, info protocol.ServerInfo, d
 	if err := registerFonts(); err != nil {
 		return err
 	}
+	// The command line may have chosen a palette after package initialization.
+	applyPalette(palette.Active())
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	a := &app{

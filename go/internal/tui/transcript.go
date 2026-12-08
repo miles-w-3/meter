@@ -338,12 +338,12 @@ func (m *Model) renderTool(b Block, expanded bool) []string {
 		target = shortenPath(target)
 	}
 	kind := ansi.Truncate(b.tool, 6, "…")
-	label := c.rain.Bold(!c.plain).Render(kind)
+	label := c.info.Bold(!c.plain).Render(kind)
 	if target != "" && width >= 9 {
 		label += strings.Repeat(" ", 7-ansi.StringWidth(kind))
 		changes := ""
 		if b.diff {
-			changes = " " + c.moss.Render(fmt.Sprintf("+%d", b.added)) + " " + c.errorStyle.Render(fmt.Sprintf("−%d", b.removed))
+			changes = " " + c.accent.Render(fmt.Sprintf("+%d", b.added)) + " " + c.errorStyle.Render(fmt.Sprintf("−%d", b.removed))
 		}
 		available := width - ansi.StringWidth(label) - ansi.StringWidth(b.stats) - ansi.StringWidth(changes)
 		if b.stats != "" {

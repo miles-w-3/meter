@@ -72,7 +72,7 @@ func (d launchDelegate) Render(out io.Writer, model list.Model, index int, item 
 		style = d.colors.muted
 	}
 	if index == model.Index() {
-		prefix, style = "› ", d.colors.moss
+		prefix, style = "› ", d.colors.accent
 	}
 	line := prefix + style.Render(i.label)
 	if i.detail != "" {
@@ -516,7 +516,7 @@ func (l *launcher) View() tea.View {
 	case newProject:
 		title = "New project"
 	}
-	lines := []string{"", row(c.moss.Render("meter") + "  " + c.fog.Render(title)), "", ""}
+	lines := []string{"", row(c.accent.Render("meter") + "  " + c.fog.Render(title)), "", ""}
 	rows := max(0, h-len(lines)-2)
 	content := l.content(body, rows)
 	for i := range rows {

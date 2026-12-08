@@ -816,7 +816,7 @@ func (a *app) composerWithStop(c *ui.Context, id uuid.UUID, p *pane, options for
 		imagePreviews(c.Key("attachments"), p)
 		ui.Row(c.Key("editor-row")).Padding(0, paneGutter, 0, 0).Gap(8).AlignItems(ui.Start).Children(func() {
 			input := ui.TextAreaBase(c, draft).Grow(1).MinWidth(0).Lines(1, 8).Label(options.Label).
-				Placeholder(options.Placeholder).PlaceholderColor(ui.Hex("#abbcb0")).Padding(8, 0, 8, paneTextInset).MinHeight(48).
+				Placeholder(options.Placeholder).PlaceholderColor(placeholderInk).Padding(8, 0, 8, paneTextInset).MinHeight(48).
 				ReadOnly(options.ReadOnly || recording).FontSize(14).TextColor(ink).
 				OnPaste(func(text string) bool { return !recording && p.pasteImage(services, text) }).
 				OnTextKey(func(k ui.TextKey) bool {

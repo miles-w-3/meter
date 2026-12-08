@@ -390,11 +390,11 @@ func (a *app) renderProse(c *ui.Context, body string, streaming, thinking bool, 
 		})
 	}
 	st.theme = mmd.Theme{Font: "Source Serif 4", CodeFont: monoFont, FontSize: 15, LineHeight: 1.6,
-		Text: ui.Hex("#e0e9dc"), Muted: muted, Link: rain, Strong: ui.Hex("#e0e9dc"), Code: ink, CodeBackground: panel,
+		Text: bodyText, Muted: muted, Link: rain, Strong: bodyText, Code: ink, CodeBackground: panel,
 		QuoteBar: theme.Border, QuoteText: muted, Rule: theme.Border, TableBorder: theme.Border,
 		TableHeader: panel, Checkbox: accent, BlockSpacing: .6}
 	if thinking {
-		color := ui.Hex("#a3aea6")
+		color := thinkingText
 		st.theme.FontSize, st.theme.Text, st.theme.Strong, st.theme.Code = 14, color, color, color
 	}
 	if st.body != body {

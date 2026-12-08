@@ -34,7 +34,7 @@ func (d modelDelegate) Render(w io.Writer, l list.Model, index int, item list.It
 	prefix := "  "
 	style := d.colors.muted
 	if index == l.Index() {
-		prefix, style = "› ", d.colors.moss
+		prefix, style = "› ", d.colors.accent
 	}
 	label := ""
 	switch i := item.(type) {

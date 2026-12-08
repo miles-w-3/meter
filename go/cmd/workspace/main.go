@@ -21,10 +21,13 @@ import (
 	"pi-workspace.local/workspace/internal/gui"
 	"pi-workspace.local/workspace/internal/mermaid"
 	"pi-workspace.local/workspace/internal/protocol"
+	"pi-workspace.local/workspace/internal/theme"
 	"pi-workspace.local/workspace/internal/tui"
 )
 
 var bundledRevision, bundledDirty string
+
+var themeUsage = "color theme: " + strings.Join(theme.Names(), " or ") + " (overrides $" + theme.EnvVar + " and the choice saved in Settings)"
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "__mermaid_render" {
@@ -53,7 +56,7 @@ func run(args []string) error {
 			useLoginPath = !term.IsTerminal(os.Stdin.Fd()) && !term.IsTerminal(os.Stdout.Fd())
 			args = []string{"gui", "--cwd", home}
 		} else {
-			return errors.New("usage: meter gui [--workspace NAME] | meter tui [--cwd PATH | --conversation ID] [--workspace NAME] [--no-mouse] [--transparent] | meter server start|stop|status|logs | meter dictation")
+			return errors.New("usage: meter gui [--workspace NAME] [--theme NAME] | meter tui [--cwd PATH | --conversation ID] [--workspace NAME] [--no-mouse] [--transparent] [--theme NAME] | meter server start|stop|status|logs | meter dictation")
 		}
 	}
 	data := os.Getenv("METER_HOME")
@@ -112,11 +115,16 @@ func run(args []string) error {
 		flags := flag.NewFlagSet("gui", flag.ContinueOnError)
 		name := flags.String("workspace", "default", "server-side workspace name")
 		cwdFlag := flags.String("cwd", "", "initial execution-host project directory")
+		themeName := flags.String("theme", "", themeUsage)
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
 		if flags.NArg() != 0 || !regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`).MatchString(*name) {
-			return errors.New("usage: workspace gui [--workspace NAME] [--cwd PATH]")
+			return errors.New("usage: workspace gui [--workspace NAME] [--cwd PATH] [--theme NAME]")
+		}
+		themeOverride, err := useTheme(*themeName, data)
+		if err != nil {
+			return err
 		}
 		cwd, err := filepath.Abs(*cwdFlag)
 		if err != nil {
@@ -139,6 +147,8 @@ func run(args []string) error {
 			DictationStatus:     func(engine string) string { return dictationInstallStatus(data, release, engine) },
 			LoadAgentPath:       func() (string, error) { return loadAgentPath(data) },
 			SaveAgentPath:       func(path string) error { return saveAgentPath(data, path) },
+			SaveTheme:           func(name string) error { return saveTheme(data, name) },
+			ThemeOverride:       themeOverride,
 		})
 	case "tui":
 		flags := flag.NewFlagSet("tui", flag.ContinueOnError)
@@ -147,11 +157,15 @@ func run(args []string) error {
 		name := flags.String("workspace", "default", "workspace layout for the conversation switcher")
 		noMouse := flags.Bool("no-mouse", false, "leave mouse input to the terminal for selection")
 		transparent := flags.Bool("transparent", false, "use the terminal background")
+		themeName := flags.String("theme", "", themeUsage)
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
 		if flags.NArg() != 0 || (*id != "" && *cwd != "") {
-			return errors.New("usage: workspace tui [--cwd PATH | --conversation ID] [--workspace NAME] [--no-mouse] [--transparent]")
+			return errors.New("usage: workspace tui [--cwd PATH | --conversation ID] [--workspace NAME] [--no-mouse] [--transparent] [--theme NAME]")
+		}
+		if _, err := useTheme(*themeName, data); err != nil {
+			return err
 		}
 		info, err := ensureServer(ctx, api, data, useLoginPath)
 		if err != nil {

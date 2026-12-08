@@ -14,7 +14,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 	"pi-workspace.local/workspace/internal/protocol"
-	"pi-workspace.local/workspace/internal/theme"
 )
 
 type overlayKind uint8
@@ -186,11 +185,12 @@ func (d conversationDelegate) Render(out io.Writer, model list.Model, index int,
 	i := item.(conversationItem)
 	prefix, style := "  ", d.colors.fog
 	if index == model.Index() {
-		prefix, style = "› ", d.colors.moss
+		prefix, style = "› ", d.colors.accent
 	}
 	h := fnv.New32a()
 	_, _ = io.WriteString(h, i.projectID+i.project)
-	hues := [...]string{theme.Moss, theme.Rain, theme.Chanterelle, theme.Madrone}
+	s := d.colors.swatches
+	hues := [...]swatch{s.accent, s.info, s.warning, s.danger}
 	meta := i.crumb()
 	if age := activityAge(i.conversation.LastActivity); age != "" {
 		meta += " · " + age
@@ -265,7 +265,7 @@ func (m *Model) drawOverlay(lines []string, f frame) {
 	content := []string{}
 	switch m.overlay.kind {
 	case overlaySwitch:
-		content = append(content, c.moss.Render("Switch conversation"), m.overlay.filter.View())
+		content = append(content, c.accent.Render("Switch conversation"), m.overlay.filter.View())
 		if len(m.overlay.list.VisibleItems()) == 0 {
 			content = append(content, c.muted.Render("No matching conversations"))
 		} else {
@@ -276,7 +276,7 @@ func (m *Model) drawOverlay(lines []string, f frame) {
 		if m.overlay.levels {
 			title = "Choose thinking level · " + clean(m.overlay.chosen.Name)
 		}
-		content = append(content, c.moss.Render(title))
+		content = append(content, c.accent.Render(title))
 		if !m.overlay.levels {
 			content = append(content, m.overlay.filter.View())
 		}
@@ -289,7 +289,7 @@ func (m *Model) drawOverlay(lines []string, f frame) {
 			content = append(content, strings.Split(m.overlay.list.View(), "\n")...)
 		}
 	case overlaySearch:
-		content = append(content, c.moss.Render("Find in transcript"), m.search.View())
+		content = append(content, c.accent.Render("Find in transcript"), m.search.View())
 	case overlayHelp:
 		content = m.helpContent(w-2, h-2)
 	case overlayPager:
@@ -297,7 +297,7 @@ func (m *Model) drawOverlay(lines []string, f frame) {
 		if m.overlay.tool.target != "" {
 			title += " · " + m.overlay.tool.target
 		}
-		content = append(content, c.rain.Bold(!c.plain).Render(title))
+		content = append(content, c.info.Bold(!c.plain).Render(title))
 		body := m.pagerLines()
 		maxTop := max(0, len(body)-max(1, h-4))
 		top := min(m.overlay.pagerTop, maxTop)
@@ -356,10 +356,10 @@ var helpRows = [][2]string{
 
 func (m *Model) helpContent(width, height int) []string {
 	c := m.colors
-	lines := []string{c.moss.Render("Keyboard shortcuts")}
+	lines := []string{c.accent.Render("Keyboard shortcuts")}
 	for _, row := range helpRows[m.overlay.helpTop:min(len(helpRows), m.overlay.helpTop+max(0, height-1))] {
 		if row[1] == "" {
-			lines = append(lines, c.moss.Render(row[0]))
+			lines = append(lines, c.accent.Render(row[0]))
 		} else if width >= 40 {
 			label := c.muted.Render(row[0])
 			lines = append(lines, label+strings.Repeat(" ", max(1, 23-ansi.StringWidth(label)))+c.faint.Render(row[1]))

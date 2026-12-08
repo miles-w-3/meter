@@ -19,6 +19,7 @@ import (
 
 	pele "github.com/Broderick-Westrope/pele-go"
 	_ "github.com/Broderick-Westrope/pele-go/all"
+	"pi-workspace.local/workspace/internal/theme"
 )
 
 const MaxSource = 50_000
@@ -40,6 +41,11 @@ type response struct {
 // Render runs a private subcommand of the current executable. Limit concurrent
 // helpers and kill and reap them on deadline or cancellation.
 func Render(ctx context.Context, source string) (Result, error) {
+	return RenderTheme(ctx, source, theme.Active().Name)
+}
+
+// RenderTheme renders source in the named palette.
+func RenderTheme(ctx context.Context, source, palette string) (Result, error) {
 	if len(source) == 0 || len(source) > MaxSource {
 		return Result{}, errors.New("Mermaid source exceeds the allowed size or is empty")
 	}
@@ -56,7 +62,8 @@ func Render(ctx context.Context, source string) (Result, error) {
 		return Result{}, err
 	}
 	cmd := exec.CommandContext(ctx, exe, "__mermaid_render")
-	cmd.Env = []string{}
+	// The helper inherits nothing from this environment except the palette.
+	cmd.Env = []string{theme.EnvVar + "=" + palette}
 	cmd.Dir = os.TempDir()
 	cmd.Stdin = strings.NewReader(source)
 	var output limitedBuffer
@@ -110,9 +117,8 @@ func Helper(in io.Reader, out io.Writer) error {
 		if renderErr != nil {
 			reply.Error = "Unable to render Mermaid diagram"
 		} else {
-			// Resolve the preview's dark palette via Pele's public CSS tokens.
-			const darkTokens = "--pele-bg:#17211b;--pele-fg:#edf3ee;--pele-muted:#b5c5b9;--pele-line:#c7d4c9;--pele-surface:#314137;--pele-surface-alt:#405347;--pele-border:#91a997;--pele-accent:#9abb91;"
-			svg := strings.Replace(result.SVG, `style="`, `style="`+darkTokens, 1)
+			// Resolve the preview's palette via Pele's public CSS tokens.
+			svg := strings.Replace(result.SVG, `style="`, `style="`+theme.Active().Diagram.Tokens(), 1)
 			r := Result{SVG: svg, Width: result.Width, Height: result.Height}
 			if err := validate(r); err != nil {
 				reply.Error = "Mermaid output rejected"

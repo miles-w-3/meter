@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	mmd "github.com/egoist/mygo/ui/markdown"
 	"pi-workspace.local/workspace/internal/mermaid"
+	palette "pi-workspace.local/workspace/internal/theme"
 )
 
 // Render cache is accessed only on the UI thread; the helper itself is bounded
@@ -28,6 +29,10 @@ type mermaidEntry struct {
 	err         error
 	loading     bool
 	lastUsed    uint64
+	// palette is the one the diagram was drawn in; refreshing marks a redraw
+	// in a newer palette that has not finished yet.
+	palette    string
+	refreshing bool
 }
 
 var diagramJobs = make(chan struct{}, 2)
@@ -42,6 +47,7 @@ func (a *app) diagram(source string) *mermaidEntry {
 	a.mermaidClock++
 	if item := a.mermaidCache[source]; item != nil {
 		item.lastUsed = a.mermaidClock
+		a.refreshDiagram(source, item)
 		return item
 	}
 	// Do not evict running jobs or let the transcript queue unbounded work.
@@ -53,6 +59,28 @@ func (a *app) diagram(source string) *mermaidEntry {
 	}
 	item := &mermaidEntry{owner: a, loading: true, lastUsed: a.mermaidClock}
 	a.mermaidCache[source] = item
+	a.renderDiagram(source, func(r diagramRender) {
+		if a.mermaidCache[source] != item {
+			return
+		}
+		item.result, item.image, item.preview, item.err, item.loading = r.result, r.image, r.preview, r.err, false
+		item.palette = r.palette
+	})
+	return item
+}
+
+type diagramRender struct {
+	result  mermaid.Result
+	image   *ui.SVG
+	preview *ui.Bitmap
+	palette string
+	err     error
+}
+
+// renderDiagram renders source in the active palette off the UI thread and
+// hands the result to done on the UI thread.
+func (a *app) renderDiagram(source string, done func(diagramRender)) {
+	name := palette.Active().Name
 	go func() {
 		select {
 		case diagramJobs <- struct{}{}:
@@ -60,23 +88,43 @@ func (a *app) diagram(source string) *mermaidEntry {
 		case <-a.ctx.Done():
 			return
 		}
-		result, err := mermaid.Render(a.ctx, source)
-		var image *ui.SVG
-		var bitmap *ui.Bitmap
-		if err == nil {
-			image, err = ui.ParseSVG([]byte(result.SVG))
+		r := diagramRender{palette: name}
+		r.result, r.err = mermaid.RenderTheme(a.ctx, source, name)
+		if r.err == nil {
+			r.image, r.err = ui.ParseSVG([]byte(r.result.SVG))
 		}
-		if err == nil {
-			bitmap = diagramPreview(result, image)
+		if r.err == nil {
+			r.preview = diagramPreview(r.result, r.image)
 		}
-		a.update(func() {
-			if a.mermaidCache[source] != item {
-				return
-			}
-			item.result, item.image, item.preview, item.err, item.loading = result, image, bitmap, err, false
-		})
+		a.update(func() { done(r) })
 	}()
-	return item
+}
+
+// refreshDiagram renders a finished diagram again after the palette changes,
+// keeping the old picture on screen until the new one is ready. A detail
+// bitmap being drawn from the old image defers the refresh to a later use.
+func (a *app) refreshDiagram(source string, item *mermaidEntry) {
+	if item.loading || item.refreshing || item.err != nil || item.palette == palette.Active().Name ||
+		item == a.detailJob || a.ctx == nil || a.update == nil {
+		return
+	}
+	item.refreshing = true
+	a.renderDiagram(source, func(r diagramRender) {
+		item.refreshing = false
+		if a.mermaidCache[source] != item || a.detailJob == item {
+			return
+		}
+		item.palette = r.palette
+		if r.err != nil {
+			return // keep the old picture rather than retrying every frame
+		}
+		item.result, item.image, item.preview = r.result, r.image, r.preview
+		item.detail, item.detailBytes = nil, 0
+		for _, v := range item.views {
+			v.Invalidate()
+		}
+		a.scheduleDiagramDetail()
+	})
 }
 
 // evictOldestDiagram keeps recent results and never evicts an in-flight job.

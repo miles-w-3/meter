@@ -38,7 +38,7 @@ func (a *Activity) Wave(now time.Time) (Wave, bool) {
 	return Wave{Position: SweepPosition(now.Sub(a.since))}, true
 }
 
-// Tint is how far toward Rain the wave turns a cell.
+// Tint is how far toward the palette's Link color the wave turns a cell.
 func (w Wave) Tint(cell int) float64 {
 	// Keep the nearest cell fully tinted even between cell centers.
 	d := max(0, math.Abs(float64(cell)-w.Position)-0.5) / 1.1

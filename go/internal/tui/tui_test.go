@@ -237,7 +237,7 @@ func TestLayoutRhythmAndMeter(t *testing.T) {
 	toolRow := first + m.transcript.blocks[1].start
 	answer := first + m.transcript.blocks[2].start
 	for _, row := range []int{user, user + 1, user + 2} {
-		if !strings.Contains(lines[row], background(theme.Panel)) {
+		if !strings.Contains(lines[row], background(theme.Active().Panel)) {
 			t.Fatalf("user row %d has no band: %q", row, lines[row])
 		}
 	}
@@ -245,7 +245,7 @@ func TestLayoutRhythmAndMeter(t *testing.T) {
 		t.Fatal("expanded tool spacing is incorrect")
 	}
 	for row := f.composerStart(); row < f.composerStart()+3; row++ {
-		if !strings.Contains(lines[row], background(theme.Panel)) {
+		if !strings.Contains(lines[row], background(theme.Active().Panel)) {
 			t.Fatalf("composer row %d has no band", row)
 		}
 	}
@@ -254,13 +254,13 @@ func TestLayoutRhythmAndMeter(t *testing.T) {
 	}
 	for _, test := range []struct {
 		percent float64
-		fill    string
-	}{{0, ""}, {1, theme.Muted}, {71, theme.Chanterelle}, {91, theme.Madrone}} {
+		fill    *swatch
+	}{{0, nil}, {1, &m.colors.swatches.muted}, {71, &m.colors.swatches.warning}, {91, &m.colors.swatches.danger}} {
 		meter := m.colors.contextMeter(test.percent, -1)
 		if ansi.StringWidth(meter) != 10 {
 			t.Fatalf("meter width: %q", meter)
 		}
-		if test.fill != "" && !strings.Contains(meter, m.colors.fg(test.fill).Render("━")) {
+		if test.fill != nil && !strings.Contains(meter, m.colors.fg(*test.fill).Render("━")) {
 			t.Fatalf("wrong fill for %v", test.percent)
 		}
 	}

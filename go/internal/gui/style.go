@@ -48,25 +48,32 @@ var registerFonts = sync.OnceValue(func() error {
 	)
 })
 
+// The GUI's colors, resolved from the active palette by applyPalette.
 var (
-	theme          = meterTheme()
-	background     = theme.Background
-	sidebar        = theme.Background
-	contentSurface = theme.Surface
-	panel          = theme.SurfaceHover
-	ink            = theme.Text
-	muted          = theme.TextMuted
-	accent         = theme.Accent
-	warning        = theme.Warning
-	idleStatus     = ui.Hex("#6b7b70")
-	faint          = ui.Hex("#7e9183")
-	runningColor   = ui.Hex(palette.Chanterelle)
-	rain           = ui.Hex("#7f9fb0")
-	selectedFill   = ui.RGBA(143, 174, 122, .17)
-	highlight      = ui.RGBA(255, 255, 255, .04)
+	theme          *ui.Theme
+	background     ui.Color
+	sidebar        ui.Color
+	contentSurface ui.Color
+	panel          ui.Color
+	ink            ui.Color
+	bodyText       ui.Color
+	thinkingText   ui.Color
+	placeholderInk ui.Color
+	muted          ui.Color
+	accent         ui.Color
+	warning        ui.Color
+	idleStatus     ui.Color
+	faint          ui.Color
+	runningColor   ui.Color
+	rain           ui.Color
+	recordColor    ui.Color
+	selectedFill   ui.Color
+	highlight      ui.Color
+	treeForkColor  ui.Color
+	treeLineColor  ui.Color
 	// Borders carry state, not structure: panes separate from the frame by
 	// their surface step, and only the focused one is outlined.
-	focusBorder = ui.RGBA(143, 174, 122, .55)
+	focusBorder ui.Color
 )
 
 // Surfaces, each lighter than the one it sits on:
@@ -82,8 +89,35 @@ const (
 	controlRadius = 6
 )
 
-// Configure the component library from the same palette as the native controls.
-func init() {
+func init() { applyPalette(palette.Active()) }
+
+// applyPalette resolves the GUI's colors from p and configures the component
+// library from the same palette as the native controls. Run calls it again
+// in case the palette changed after package initialization.
+func applyPalette(p *palette.Palette) {
+	theme = meterTheme(p)
+	background = theme.Background
+	sidebar = theme.Background
+	contentSurface = theme.Surface
+	panel = theme.SurfaceHover
+	ink = theme.Text
+	bodyText = ui.Hex(p.Body)
+	thinkingText = ui.Hex(p.Thinking)
+	placeholderInk = ui.Hex(p.Placeholder)
+	muted = theme.TextMuted
+	accent = theme.Accent
+	warning = theme.Warning
+	idleStatus = ui.Hex(p.Idle)
+	faint = ui.Hex(p.Subtle)
+	runningColor = ui.Hex(p.Warning)
+	rain = ui.Hex(p.Link)
+	recordColor = ui.Hex(p.Recording)
+	selectedFill = accent.Alpha(.17)
+	highlight = ui.RGBA(255, 255, 255, .04)
+	treeForkColor = ui.Hex(p.Fork)
+	treeLineColor = ui.Hex(p.Muted).Alpha(.38)
+	focusBorder = accent.Alpha(.55)
+
 	patch := &uitheme.PalettePatch{
 		Background: &background, Foreground: &ink,
 		Card: &sidebar, CardForeground: &ink, Popover: &panel, PopoverForeground: &ink,
@@ -96,25 +130,35 @@ func init() {
 		Sidebar: &sidebar, SidebarForeground: &ink, SidebarBorder: &theme.Border,
 		Code: &sidebar, CodeForeground: &ink,
 	}
+	// Code strings and numbers keep the library's colors unless the palette
+	// names its own.
+	if p.CodeString != "" {
+		str := ui.Hex(p.CodeString)
+		patch.SuccessForeground = &str
+	}
+	if p.CodeNumber != "" {
+		number := ui.Hex(p.CodeNumber)
+		patch.WarningForeground = &number
+	}
 	uitheme.Configure(uitheme.Preferences{
 		FontFamily: "Geist", MonoFontFamily: monoFont, Radius: controlRadius,
 		Palette: uitheme.PaletteOverrides{Dark: patch},
 	})
 }
 
-func meterTheme() *ui.Theme {
+func meterTheme(p *palette.Palette) *ui.Theme {
 	t := ui.DarkTheme()
-	t.Background, t.Surface, t.SurfaceHover = ui.Hex(palette.Background), ui.Hex(palette.Surface), ui.Hex(palette.Panel)
-	t.SurfacePressed = ui.Hex("#222f27")
-	t.Border = ui.RGBA(200, 220, 205, .08)
-	t.Text, t.TextMuted = ui.Hex(palette.Fog), ui.Hex(palette.Muted)
-	t.Accent, t.AccentText = ui.Hex(palette.Moss), ui.Hex(palette.Background)
-	t.AccentHover, t.AccentPressed = ui.Hex("#a3bf8e"), ui.Hex("#7a9966")
-	t.Danger, t.Warning, t.Success = ui.Hex(palette.Madrone), ui.Hex(palette.Chanterelle), ui.Hex("#86a878")
-	t.Focus, t.InactiveAccent = ui.Hex(palette.Rain), t.Accent
-	t.Selection = ui.RGBA(143, 174, 122, .18)
-	t.Scrollbar = ui.RGBA(190, 210, 195, .22)
-	t.ScrollbarStyle.Hover = ui.RGBA(190, 210, 195, .38)
+	t.Background, t.Surface, t.SurfaceHover = ui.Hex(p.Background), ui.Hex(p.Surface), ui.Hex(p.Panel)
+	t.SurfacePressed = ui.Hex(p.Pressed)
+	t.Border = ui.Hex(p.Tint).Alpha(.08)
+	t.Text, t.TextMuted = ui.Hex(p.Text), ui.Hex(p.Muted)
+	t.Accent, t.AccentText = ui.Hex(p.Accent), ui.Hex(p.Background)
+	t.AccentHover, t.AccentPressed = ui.Hex(p.AccentHover), ui.Hex(p.AccentPressed)
+	t.Danger, t.Warning, t.Success = ui.Hex(p.Danger), ui.Hex(p.Warning), ui.Hex(p.Success)
+	t.Focus, t.InactiveAccent = ui.Hex(p.Info), t.Accent
+	t.Selection = t.Accent.Alpha(.18)
+	t.Scrollbar = ui.Hex(p.Scrollbar).Alpha(.22)
+	t.ScrollbarStyle.Hover = ui.Hex(p.Scrollbar).Alpha(.38)
 	t.Font, t.Radius = "Geist", controlRadius
 	return t
 }

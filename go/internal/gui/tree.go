@@ -418,10 +418,8 @@ func visibleTreeRows(preview *treePreview) []treePreviewRow {
 	return rows
 }
 
-var treeForkColor = ui.Hex("#b79ad6")
 var treeExpandedIcon = lucide.ChevronDown()
 var treeCollapsedIcon = lucide.ChevronRight()
-var treeLineColor = ui.RGBA(142, 159, 146, .38)
 
 // Each row paints its piece of the gutter so the lines stay continuous while
 // scrolling; ancestor rails remain visible until their last sibling branches.

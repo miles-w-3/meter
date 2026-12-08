@@ -30,9 +30,9 @@ func dictationBorder(recording *dictationRecording) ui.Color {
 		return ui.Transparent
 	}
 	if recording.live {
-		return ui.RGBA(218, 106, 104, .65)
+		return recordColor.Alpha(.65)
 	}
-	return ui.RGBA(210, 168, 95, .65)
+	return warning.Alpha(.65)
 }
 
 type spaceHold struct {

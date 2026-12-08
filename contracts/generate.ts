@@ -45,6 +45,9 @@ const spec = {
   paths: {
     "/v1/server": { get: { operationId: "GetServer", responses: { "200": response("Handshake", "ServerInfo") } } },
     "/v1/server/stop": { post: { operationId: "StopServer", responses: { "202": { description: "Stopping" } } } },
+    "/v1/tts/status": { get: { operationId: "GetSpeechStatus", responses: { "200": response("Speech status", "SpeechStatus"), ...failures } } },
+    "/v1/tts/settings": { put: operation("SetSpeechSettings", "SpeechSetting", "200", "SpeechStatus") },
+    "/v1/tts/install": { post: { operationId: "InstallSpeech", responses: { "200": response("Speech installed", "SpeechStatus"), ...failures } } },
     "/v1/catalog": { get: { operationId: "GetCatalog", responses: { "200": response("Catalog", "Catalog"), ...failures } } },
     "/v1/models": { get: { operationId: "GetModels", responses: { "200": response("Provider and model inventory", "ModelInventory"), ...failures } } },
     "/v1/providers/{id}": { parameters: [id], put: operation("SetProvider", "ProviderSetting", "200", "ModelInventory") },

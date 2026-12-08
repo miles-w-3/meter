@@ -20,9 +20,15 @@ export const serverInfo = z.object({
   revision: z.string().optional(), dirty: z.boolean().optional(),
   agentPath: z.string().optional(), agentPathSource: z.string().optional(),
   generation: z.uuid().optional(), transport: z.enum(["unix", "tcp"]).optional(),
+  dictationEngine: z.enum(["nano", "parakeet"]).optional(),
   dictation: z.enum(["ready", "model_missing", "worker_missing"]).optional(),
   storage: storageInfo.optional(),
 }).meta({ id: "ServerInfo" });
+export const speechSetting = z.strictObject({ enabled: z.boolean() }).meta({ id: "SpeechSetting" });
+export const speechStatus = z.object({
+  status: z.enum(["ready", "model_missing", "worker_missing"]),
+  downloading: z.boolean(), enabled: z.boolean(),
+}).meta({ id: "SpeechStatus" });
 export const modelRef = z.strictObject({ provider: opaque, modelId: opaque }).meta({ id: "ModelRef" });
 export const defaultSettings = z.strictObject({ model: modelRef.nullable(), thinkingLevel: thinkingLevel.nullable() }).meta({ id: "DefaultSettings" });
 export const settings = z.strictObject({

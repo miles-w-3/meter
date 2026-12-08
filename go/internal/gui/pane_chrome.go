@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/google/uuid"
+	"pi-workspace.local/workspace/internal/audio"
 	"pi-workspace.local/workspace/internal/protocol"
 	palette "pi-workspace.local/workspace/internal/theme"
 )
@@ -40,6 +41,21 @@ func (a *app) paneHeader(c *ui.Context, tab *protocol.LayoutTab, node protocol.L
 					text(c, title, 13, titleColor).Grow(1).MinWidth(0).SingleLine().Tooltip(title)
 				})
 				if node.ConversationId != nil {
+					if a.speechEnabled {
+						p := a.panes[node.Id]
+						active := a.speech != nil && a.speech.pane == node.Id
+						label := "Enable speech for pane"
+						if active {
+							label = "Disable speech for pane"
+						}
+						button := iconButton(c, speakerIcon, label, p == nil || !p.connected || !audio.Available).Role(ui.RoleToggleButton).Checked(active).Margin(0, 8, 0, 0)
+						if active {
+							button.Background(panel)
+						}
+						if button.Clicked() {
+							a.toggleSpeech(node.Id, p)
+						}
+					}
 					if node.TreePosition == nil {
 						if p := a.panes[node.Id]; p != nil {
 							a.screenWatchButton(c, node.Id, p)

@@ -90,7 +90,7 @@ func (m *Model) startDictation(id uint64) tea.Cmd {
 	m.recording = r
 	r.session.notice = ""
 	r.blink = true
-	samples := make(chan []byte, 100)
+	samples := make(chan []byte, microphone.CaptureQueueBlocks)
 	ready := make(chan struct{}, 1)
 	micErr := make(chan error, 1)
 	send := func(e dictationEvent) {

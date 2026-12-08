@@ -140,6 +140,11 @@ type app struct {
 	spaceHold                         *spaceHold
 	dictationVisible                  bool
 	dictationTextFocused              bool
+	speech                            *speechSession
+	speechEnabled                     bool
+	speechStatus                      client.SpeechStatus
+	speechDownloading                 bool
+	speechNotice                      string
 	backend                           BackendControls
 	backendInfo                       protocol.ServerInfo
 	backendOpen                       bool
@@ -148,6 +153,12 @@ type app struct {
 	backendNotice                     string
 	backendOnline                     bool
 	settingsSection                   string
+	dictationEngineLoaded             bool
+	dictationEngineDraft              string
+	dictationEngineSaved              string
+	dictationEngineNotice             string
+	dictationDownloadNotice           string
+	dictationEnginePending            bool
 	agentPathLoaded                   bool
 	agentPathDraft                    string
 	agentPathSaved                    string
@@ -218,6 +229,7 @@ func Run(parent context.Context, api *client.Client, info protocol.ServerInfo, d
 		})
 		a.update = a.window.Update
 		a.refreshTools()
+		a.refreshSpeechStatus()
 		if err := a.window.SetIcon(appIcon); err != nil {
 			log.Printf("set window icon: %v", err)
 		}
@@ -349,6 +361,9 @@ func (a *app) syncPanes() {
 				a.panes[node.Id] = p
 			}
 			p.transcriptImages = nil
+			if a.speech != nil && a.speech.target == p {
+				a.stopSpeech()
+			}
 			a.stopScreenWatch(p, "")
 			if p.cancel != nil {
 				p.cancel()
@@ -386,6 +401,7 @@ func (a *app) syncPanes() {
 							}
 							old := p.state.Current.Entries
 							p.state.Apply(event)
+							a.observeSpeech(id, p, old, event)
 							if event.View != nil {
 								a.noteRecentHead(conversation, p.state.Current.Entries)
 							}
@@ -429,6 +445,9 @@ func (a *app) syncPanes() {
 			a.stopScreenWatch(p, "")
 			if p.cancel != nil {
 				p.cancel()
+			}
+			if a.speech != nil && a.speech.pane == id {
+				a.stopSpeech()
 			}
 			delete(a.panes, id)
 		}

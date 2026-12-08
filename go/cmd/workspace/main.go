@@ -133,9 +133,12 @@ func run(args []string) error {
 			Restart: func(ctx context.Context, redeploy bool) (protocol.ServerInfo, error) {
 				return restartBackend(ctx, api, data, release, redeploy, useLoginPath)
 			},
-			Download:      func(ctx context.Context) error { return downloadModel(ctx, data) },
-			LoadAgentPath: func() (string, error) { return loadAgentPath(data) },
-			SaveAgentPath: func(path string) error { return saveAgentPath(data, path) },
+			Download:            func(ctx context.Context, engine string) error { return downloadModel(ctx, data, engine) },
+			LoadDictationEngine: func() (string, error) { return loadDictationEngine(data) },
+			SaveDictationEngine: func(engine string) error { return saveDictationEngine(data, engine) },
+			DictationStatus:     func(engine string) string { return dictationInstallStatus(data, release, engine) },
+			LoadAgentPath:       func() (string, error) { return loadAgentPath(data) },
+			SaveAgentPath:       func(path string) error { return saveAgentPath(data, path) },
 		})
 	case "tui":
 		flags := flag.NewFlagSet("tui", flag.ContinueOnError)
@@ -280,6 +283,13 @@ func launch(ctx context.Context, data string, useLoginPath bool) (*backendChild,
 		}
 	}
 	cmd.Env = append(os.Environ(), "METER_HOME="+data, "METER_AGENT_PATH_SOURCE="+pathSource)
+	if _, overridden := os.LookupEnv("METER_DICTATION_ENGINE"); !overridden {
+		engine, err := loadDictationEngine(data)
+		if err != nil {
+			return nil, err
+		}
+		cmd.Env = append(cmd.Env, "METER_DICTATION_ENGINE="+engine)
+	}
 	if path != "" {
 		cmd.Env = append(cmd.Env, "PATH="+path)
 	}
@@ -296,7 +306,12 @@ func launch(ctx context.Context, data string, useLoginPath bool) (*backendChild,
 		}
 	}
 	if release != "" && os.Getenv("PI_DICTATION_DIR") == "" && os.Getenv("PI_WORKSPACE_SERVER") == "" {
-		cmd.Env = append(cmd.Env, "PI_DICTATION_DIR="+filepath.Dir(release))
+		// Keep the old override for older backends; new backends recognize the
+		// marker and can fall back to legacy workers in the data directory.
+		cmd.Env = append(cmd.Env, "PI_DICTATION_DIR="+filepath.Dir(release), "PI_DICTATION_DEFAULT_DIR=1")
+	}
+	if release != "" && os.Getenv("PI_SPEECH_DIR") == "" && os.Getenv("PI_WORKSPACE_SERVER") == "" {
+		cmd.Env = append(cmd.Env, "PI_SPEECH_DIR="+filepath.Dir(release))
 	}
 	// The managed backend can live outside the bundle after redeployment.
 	// Pass the app's ripgrep path explicitly instead of resolving next to it.

@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/google/uuid"
 	"io"
+	"pi-workspace.local/workspace/internal/microphone"
 	"strings"
 	"time"
 )
@@ -160,7 +161,7 @@ func (a *app) startDictation(id uuid.UUID, p *pane) {
 		recording.collapsedSelection = hold.start == hold.end
 	}
 	a.dictation = recording
-	captured := make(chan []byte, 100)
+	captured := make(chan []byte, microphone.CaptureQueueBlocks)
 	micErr := make(chan error, 1)
 	micReady := make(chan struct{}, 1)
 	go func() {

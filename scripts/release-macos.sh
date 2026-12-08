@@ -11,7 +11,7 @@ if [[ $# -gt 1 ]]; then
   echo "Usage: $0 [output-directory]" >&2
   exit 1
 fi
-for tool in "${BUN_EXE:-bun}" "${GO_EXE:-go}" "${CMAKE_EXE:-cmake}" pnpm git ditto sips iconutil node curl shasum; do
+for tool in "${BUN_EXE:-bun}" "${GO_EXE:-go}" "${CMAKE_EXE:-cmake}" pnpm git ditto sips iconutil node curl shasum cargo rustc python3; do
   command -v "$tool" >/dev/null || { echo "Missing build tool: $tool" >&2; exit 1; }
 done
 output=${1:-.bin}
@@ -57,6 +57,23 @@ fi
   -DPARAKEET_WITH_CED=OFF -DPARAKEET_WITH_VOICEDETECT=OFF \
   -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DBUILD_SHARED_LIBS=OFF
 "${CMAKE_EXE:-cmake}" --build "$cache/parakeet-build-macos-arm64" --target meter-dictation --parallel "${BUILD_JOBS:-4}"
+"$repo/scripts/build-speech-engine.sh" "$cache" "$macos/meter-speech" "$resources/licenses"
+"$repo/scripts/build-phonon-tts.sh" "$macos/meter-tts"
+(cd "$repo/speech/phonon-worker" && python3 "$repo/scripts/phonon-licenses.py" "$resources/licenses/phonon-dependencies")
+cat > "$resources/licenses/Phonon-NOTICE.txt" <<'NOTICE'
+Phonon 31M English model by Gradium, Apache 2.0:
+https://huggingface.co/gradium/phonon-31m-en/tree/8f7a37c94a4c58b04c8287300c53f11d2e208eae
+Zoey voice by Gradium, from the Apache 2.0 Phonon voice catalog:
+https://huggingface.co/gradium/phonon-voices
+Phonon runtime: https://github.com/gradium-ai/xn-ptts (MIT OR Apache 2.0).
+Dependency metadata and available license texts are in phonon-dependencies.
+NOTICE
+cat > "$resources/licenses/Pocket-TTS-NOTICE.txt" <<'NOTICE'
+Pocket TTS model and Alba voice by Kyutai; CC BY 4.0.
+https://huggingface.co/kyutai/pocket-tts-without-voice-cloning
+GGUF conversion by cstr: https://huggingface.co/cstr/pocket-tts-GGUF
+License: https://creativecommons.org/licenses/by/4.0/
+NOTICE
 pnpm install --frozen-lockfile
 node scripts/bun-oauth-test.mjs
 install -m 755 "$cache/parakeet-build-macos-arm64/meter-dictation" "$macos/meter-dictation"

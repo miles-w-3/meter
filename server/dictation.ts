@@ -12,9 +12,25 @@ const maxReplyBytes = 256 * 1024;
 type Worker = ChildProcessByStdio<Writable, Readable, null>;
 type Session = { socket: WebSocket; phase: "starting" | "recording" | "finishing"; bytes: number; timeout: NodeJS.Timeout };
 
+// Explicit overrides win. Otherwise prefer a usable release-adjacent worker for
+// the selected engine, then retain the managed-data/legacy fallback.
+export function dictationWorkerDirectory(override: string | undefined, data: string, bundled: string, parakeet: boolean): string {
+  if (override) return override;
+  const names = parakeet ? ["meter-dictation"] : ["meter-speech", "meter-dictation-nano"];
+  for (const dir of [bundled, data]) {
+    if (names.some(name => { try { accessSync(join(dir, name), constants.X_OK); return true; } catch { return false; } })) return dir;
+  }
+  return bundled;
+}
+
 export function dictation(directory: string, data: string) {
-  const executable = join(directory, "meter-dictation");
-  const candidates = [join(data, "parakeet-eou-q8.gguf"), join(directory, "parakeet-eou-q8.gguf")];
+  const parakeet = process.env.METER_DICTATION_ENGINE === "parakeet";
+  const commonWorker = join(directory, "meter-speech");
+  const legacyWorker = join(directory, parakeet ? "meter-dictation" : "meter-dictation-nano");
+  const executable = () => !parakeet && accessible(commonWorker, constants.X_OK) ? commonWorker : legacyWorker;
+  const modelName = parakeet ? "parakeet-eou-q8.gguf" : "cohere-transcribe-2-nano-q4_k.gguf";
+  const candidates = [join(data, modelName), join(directory, modelName)];
+  const finishTimeout = parakeet ? 10_000 : 60_000;
   function accessible(path: string, mode: number) {
     try {
       accessSync(path, mode);
@@ -98,7 +114,8 @@ export function dictation(directory: string, data: string) {
   }
 
   function startWorker(model: string) {
-    const child = spawn(executable, [model], {
+    const executablePath = executable();
+    const child = spawn(executablePath, executablePath === commonWorker ? ["asr", model] : [model], {
       stdio: ["pipe", "pipe", "inherit"],
       // Only local installation paths are passed to the worker.
       env: { PATH: "/usr/bin:/bin", LC_ALL: "C" },
@@ -128,7 +145,7 @@ export function dictation(directory: string, data: string) {
 
   function attach(socket: WebSocket) {
     const model = modelPath();
-    const available = model && accessible(executable, constants.X_OK);
+    const available = model && accessible(executable(), constants.X_OK);
     if (!available || session) {
       socket.send(JSON.stringify({ type: "error", message: available ? "Dictation is busy" : "Dictation files are missing" }));
       socket.close(1008);
@@ -154,7 +171,7 @@ export function dictation(directory: string, data: string) {
         if (data.toString() !== "finish") return fail("Unknown dictation command");
         current.phase = "finishing";
         clearTimeout(current.timeout);
-        current.timeout = setTimeout(() => fail("Dictation did not finish"), 10_000).unref();
+        current.timeout = setTimeout(() => fail("Dictation did not finish"), finishTimeout).unref();
         write("F");
         return;
       }
@@ -171,8 +188,9 @@ export function dictation(directory: string, data: string) {
 
   return {
     attach, maxAudioFrame,
+    engine: parakeet ? "parakeet" as const : "nano" as const,
     get status() {
-      if (!accessible(executable, constants.X_OK)) return "worker_missing";
+      if (!accessible(executable(), constants.X_OK)) return "worker_missing";
       return modelPath() ? "ready" : "model_missing";
     },
     close() {

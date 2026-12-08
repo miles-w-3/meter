@@ -23,6 +23,10 @@ node scripts/models-test.mjs
 node scripts/claude-relay-date-test.ts
 node scripts/claude-cache-diagnostics-test.ts
 node scripts/claude-replay-cache-test.ts
+node scripts/tts-install-test.mjs
+node scripts/tts-fixture-test.mjs
+node scripts/tts-integration-test.mjs
+node scripts/tts-go-e2e.mjs
 node scripts/claude-provider-test.mjs
 node scripts/claude-pool-race-test.mjs
 node scripts/claude-inventory-test.mjs

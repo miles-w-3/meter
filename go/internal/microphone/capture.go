@@ -14,6 +14,11 @@ import (
 
 const Available = true
 
+// CaptureQueueBlocks allows microphone audio to wait while a cold speech model
+// starts (the server permits up to 20 seconds). The callback must never block;
+// overflowing this bounded queue still aborts rather than silently dropping audio.
+const CaptureQueueBlocks = 8192
+
 func Capture(ctx context.Context, release <-chan struct{}, samples chan<- []byte, ready chan<- struct{}) error {
 	backends := []malgo.Backend{malgo.BackendPulseaudio, malgo.BackendAlsa}
 	if runtime.GOOS == "darwin" {

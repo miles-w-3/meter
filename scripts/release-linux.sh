@@ -34,6 +34,29 @@ package() {
 folder="$stage/meter-linux-x86_64"
 mkdir -p "$folder/licenses"
 
+if [[ $model_only == true && ${METER_DICTATION_ENGINE:-nano} != parakeet ]]; then
+  model_name=cohere-transcribe-2-nano-q4_k.gguf
+  model_commit=9a191d6b52e9f34aeb69411cb801c0ec4931f857
+  model_hash=8371a9b6f043166d2775094de78bf070f949959abb5739be247c5300b8deb3b6
+  model_file=${NANO_MODEL:-$cache/$model_name}
+  if [[ ! -f $model_file ]]; then
+    curl -fLsS --retry 2 "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/$model_commit/$model_name?download=true" -o "$stage/model"
+    printf '%s  %s\n' "$model_hash" "$stage/model" | sha256sum --check
+    mv "$stage/model" "$model_file"
+  fi
+  printf '%s  %s\n' "$model_hash" "$model_file" | sha256sum --check
+  install -m 644 "$model_file" "$folder/$model_name"
+  curl -fLsS --retry 2 'https://www.apache.org/licenses/LICENSE-2.0.txt' -o "$folder/licenses/Nano-Apache-2.0.txt"
+  cat > "$folder/MODEL-NOTICE.txt" <<'NOTICE'
+Cohere Labs' Cohere Transcribe 2 Nano, converted to Q4_K GGUF by cstr.
+The original weights and the GGUF conversion are licensed under Apache 2.0.
+https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano
+https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF
+NOTICE
+  package meter-nano-q4-model.tar.gz
+  exit 0
+fi
+
 if [[ $model_only == true ]]; then
   model_commit=07a08a3a405d20c5434b9a1442f6e6cf571f57ad
   model_hash=62616b914d6f5a683a5dea672df055b57de5c49dddf871b8b44b9c814dc3d896
@@ -97,6 +120,14 @@ fi
   -DPARAKEET_WITH_CED=OFF -DPARAKEET_WITH_VOICEDETECT=OFF \
   -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DBUILD_SHARED_LIBS=OFF
 "${CMAKE_EXE:-cmake}" --build "$cache/parakeet-build" --target meter-dictation --parallel "${BUILD_JOBS:-4}"
+"$repo/scripts/build-speech-engine.sh" "$cache" "$folder/meter-speech" "$folder/licenses"
+strip --strip-unneeded "$folder/meter-speech"
+cat > "$folder/licenses/Pocket-TTS-NOTICE.txt" <<'NOTICE'
+Pocket TTS model and Alba voice by Kyutai; CC BY 4.0.
+https://huggingface.co/kyutai/pocket-tts-without-voice-cloning
+GGUF conversion by cstr: https://huggingface.co/cstr/pocket-tts-GGUF
+License: https://creativecommons.org/licenses/by/4.0/
+NOTICE
 pnpm install --frozen-lockfile
 node scripts/bun-oauth-test.mjs
 
@@ -128,12 +159,15 @@ Click the daemon badge to see the running and bundled revisions, restart
 the daemon, redeploy the bundled binary, or download the dictation model.
 Meter contacts Hugging Face only when you choose to download the model.
 
-For an offline install, extract the separate meter-parakeet-q8-model.tar.gz
+For an offline install, extract the separate meter-nano-q4-model.tar.gz
 archive into the same parent directory as this archive. This places the
-model beside workspace, meter-server, and meter-dictation. Refresh the
-Backend panel to pick up the change.
+Nano model beside workspace, meter-server, and meter-speech.
+Refresh the Backend panel to pick up the change.
 
 Hold "Hold to dictate" in a pane and release to insert the transcript.
+Nano decodes on release. To use Parakeet live dictation, launch with
+METER_DICTATION_ENGINE=parakeet and restart the daemon from that launch.
+For an offline Parakeet install, use meter-parakeet-q8-model.tar.gz.
 Recognition runs locally. Your conversation provider is configured separately.
 
 To transcribe a file of mono 16 kHz signed 16-bit little-endian PCM:

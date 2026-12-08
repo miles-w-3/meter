@@ -1,0 +1,9 @@
+[package]
+name = "meter-tts"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+ptts = { git = "https://github.com/gradium-ai/xn-ptts", rev = "c59d579471b6fb5d90bff307ed109b55b6e2c294", default-features = false, features = ["hf"] }
+xn = "=0.2.15"

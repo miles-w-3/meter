@@ -14,14 +14,16 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import type { Conversation, ConversationId, Cursor, EntryId, LiveState } from "@earendil-works/pi-durable";
 import { WebSocket, WebSocketServer } from "ws";
 import type * as wire from "../contracts/schemas.ts";
-import { abortInput, conversationFrame, createInput, cwdInput, defaultSettings, forkInput, layout, projectInput, projectRenameInput, providerSessions, providerSetting, selectionChange, submitInput, toolSettingsChange } from "../contracts/schemas.ts";
+import { abortInput, conversationFrame, createInput, cwdInput, defaultSettings, forkInput, layout, projectInput, projectRenameInput, providerSessions, providerSetting, selectionChange, speechSetting, submitInput, toolSettingsChange } from "../contracts/schemas.ts";
 import type { z, ZodType } from "zod";
 import { abortTarget, admit, completedFork, contextBreakdown, contextTokens, deleteQueuedMonitor, entryDiffs, entryText, entryImages, entryUserMessage, EntryProjections, forkAndAdmit, FrameEncoder, historyCursor, maxFrameBytes, NavigationBusy, openHarness, project, projectEntries, RequestConflict, steerQueued, recallQueued } from "./durable.ts";
 import type { Provider } from "./durable.ts";
 
 import { WebSearch } from "./tools/web-search.ts";
 import { discoverHistoryTree } from "./tree.ts";
-import { dictation } from "./dictation.ts";
+import { dictation, dictationWorkerDirectory } from "./dictation.ts";
+import { tts } from "./tts.ts";
+import { installSpeech } from "./tts-install.ts";
 import { InvalidLayout, LayoutConflict, Workspaces } from "./workspaces.ts";
 import { BackgroundJobs, type BackgroundNotice } from "./background-jobs.ts";
 import { userAgentInstructions } from "./agent-prompt.ts";
@@ -85,9 +87,18 @@ const { harness, model, models, plugins, refreshTools, setClaudeEnabled, closeCl
 );
 const generation = randomUUID();
 const capabilities = ["history", "retry-submit", "steer", "followup", "abort-target", "catalog", "workspace-layouts", "model-inventory", "model-defaults", "conversation-models", "tool-settings", "background-jobs"];
-const dictationDir = process.env.PI_DICTATION_DIR ||
-  (existsSync(join(data, "meter-dictation")) ? data : dirname(process.execPath));
+const automaticDictationDir = process.env.PI_DICTATION_DEFAULT_DIR === "1" ? process.env.PI_DICTATION_DIR : undefined;
+const dictationDir = dictationWorkerDirectory(automaticDictationDir ? undefined : process.env.PI_DICTATION_DIR, data, automaticDictationDir || dirname(process.execPath), process.env.METER_DICTATION_ENGINE === "parakeet");
 const voice = dictation(dictationDir, data);
+const speechDir = process.env.PI_SPEECH_DIR ||
+  (existsSync(join(dirname(process.execPath), "meter-tts")) ? dirname(process.execPath) : data);
+// The deterministic fixture worker has no real model; never enable this in normal provider mode.
+const fixtureSpeech = provider === "fixture" && process.env.PI_TTS_TEST_FIXTURE === "1";
+const speech = tts(speechDir, data, undefined, fixtureSpeech ? path => existsSync(join(path, "manifest.json")) : undefined);
+const speechSettingPath = join(data, "speech-settings.json");
+let speechEnabled = false;
+try { speechEnabled = speechSetting.parse(JSON.parse(await readFile(speechSettingPath, "utf8"))).enabled; }
+catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error("Invalid speech settings; speech is disabled"); }
 declare const METER_GIT_REVISION: string;
 declare const METER_GIT_DIRTY: boolean;
 const revision = typeof METER_GIT_REVISION === "string" ? METER_GIT_REVISION : undefined;
@@ -355,19 +366,42 @@ async function changeProviderSessions(value: z.infer<typeof providerSessions>) {
 }
 
 let stopping = false;
+let speechInstall: AbortController | undefined;
 async function route(req: IncomingMessage, res: ServerResponse) {
   if (!allowed(req)) throw new Problem(401, "unauthorized", "Unauthorized local endpoint");
   const url = new URL(req.url ?? "/", "http://workspace");
   if (url.pathname === "/v1/server" && req.method === "GET") {
     const status = voice.status;
     return reply(res, 200, {
-      id, protocol: "v1", ready: true, provider, revision, dirty, generation, transport: tcp ? "tcp" : "unix", dictation: status,
+      id, protocol: "v1", ready: true, provider, revision, dirty, generation, transport: tcp ? "tcp" : "unix",
+      dictationEngine: voice.engine, dictation: status,
       agentPath: process.env.PATH, agentPathSource: process.env.METER_AGENT_PATH_SOURCE,
       storage: { dataDirectory: data, conversations: join(data, "durable.sqlite"), workspace: join(data, "app.sqlite") },
       capabilities: status === "ready" ? [...capabilities, "dictation"] : capabilities,
     } satisfies z.infer<typeof wire.serverInfo>);
   }
   if (stopping) throw new Problem(503, "server_stopping", "Backend is shutting down");
+  if (url.pathname === "/v1/tts/status" && req.method === "GET") {
+    return reply(res, 200, { status: speech.status, downloading: !!speechInstall, enabled: speechEnabled });
+  }
+  if (url.pathname === "/v1/tts/settings" && req.method === "PUT") {
+    const setting = await parseBody(req, speechSetting, 1024);
+    const temp = speechSettingPath + "." + randomUUID();
+    try { await writeFile(temp, JSON.stringify(setting), { mode: 0o600, flag: "wx" }); await rename(temp, speechSettingPath); }
+    finally { await unlink(temp).catch(() => {}); }
+    speechEnabled = setting.enabled;
+    if (!speechEnabled) speech.close();
+    return reply(res, 200, { status: speech.status, downloading: !!speechInstall, enabled: speechEnabled });
+  }
+  if (url.pathname === "/v1/tts/install" && req.method === "POST") {
+    if (speechInstall) throw new Problem(409, "busy", "Speech model download already in progress");
+    const controller = new AbortController();
+    speechInstall = controller;
+    try {
+      await installSpeech(data, AbortSignal.any([controller.signal, AbortSignal.timeout(15 * 60_000)]));
+      return reply(res, 200, { status: speech.status, downloading: false, enabled: speechEnabled });
+    } finally { if (speechInstall === controller) speechInstall = undefined; }
+  }
   if (url.pathname === "/v1/server/stop" && req.method === "POST") {
     res.once("finish", shutdown);
     return reply(res, 202);
@@ -751,6 +785,7 @@ const server = createServer({ requestTimeout: 7000 }, (req, res) => {
 });
 const sockets = new WebSocketServer({ noServer: true, maxPayload: 512 });
 const voiceSockets = new WebSocketServer({ noServer: true, maxPayload: voice.maxAudioFrame });
+const speechSockets = new WebSocketServer({ noServer: true, maxPayload: 16_384 });
 const responsive = new WeakSet<WebSocket>();
 const heartbeat = setInterval(() => {
   for (const ws of sockets.clients) {
@@ -762,6 +797,13 @@ heartbeat.unref();
 
 server.on("upgrade", (req, socket, head) => {
   if (!allowed(req) || stopping) return socket.destroy();
+  if (req.url === "/v1/tts") {
+    speechSockets.handleUpgrade(req, socket, head, ws => {
+      if (!speechEnabled) { ws.send(JSON.stringify({ type: "error", message: "Text-to-speech is disabled in Voice settings" })); ws.close(1008); }
+      else speech.attach(ws);
+    });
+    return;
+  }
   if (req.url === "/v1/dictation") {
     voiceSockets.handleUpgrade(req, socket, head, voice.attach);
     return;
@@ -871,6 +913,8 @@ function shutdown() {
   clearInterval(heartbeat);
   for (const ws of sockets.clients) ws.terminate();
   voice.close();
+  speechInstall?.abort();
+  speech.close();
   void backgroundJobs.dispose().then(() => providerSettingTail).then(() => harness.close(context)).then(async () => {
     await closeClaude();
     if (models instanceof ModelRuntime) await models.settleCredentialWrites();

@@ -1,0 +1,42 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm, mkdir, writeFile, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { installSpeech, speechModelDirectory, speechModelReady } from '../server/tts-install.ts';
+const dir = await mkdtemp(join(tmpdir(), 'meter-speech-install-'));
+const data = 'a fake model';
+const asset = {name: 'model.bin', url: 'https://example.test/model', sha256: createHash('sha256').update(data).digest('hex'), size: data.length, maxBytes: 100};
+const model = join(dir, speechModelDirectory);
+const signal = new AbortController().signal;
+try {
+  await assert.rejects(installSpeech(dir, signal, [asset], async () => new Response('bad')));
+  assert.deepEqual(await readdir(dir), []);
+  await assert.rejects(installSpeech(dir, signal, [asset], async () => new Response(null, {status: 302, headers: {location: 'http://example.test/model'}})));
+  assert.deepEqual(await readdir(dir), []);
+  const controller = new AbortController(); controller.abort();
+  await assert.rejects(installSpeech(dir, controller.signal, [asset], async () => new Response(data)));
+  assert.deepEqual(await readdir(dir), []);
+  const second = {...asset, name: 'voice.bin', url: 'https://example.test/voice'};
+  let calls = 0;
+  await assert.rejects(installSpeech(dir, signal, [asset, second], async () => new Response(++calls === 2 ? 'bad' : data)));
+  assert.deepEqual(await readdir(dir), [], 'a failed multi-file install must not publish anything');
+  await installSpeech(dir, signal, [asset], async () => new Response(data));
+  assert.equal(await readFile(join(model, asset.name), 'utf8'), data);
+  assert.equal(speechModelReady(model, [asset]), true);
+  await writeFile(join(model, asset.name), 'b fake model'); // same size but wrong contents
+  assert.equal(speechModelReady(model, [asset]), false);
+  await writeFile(join(model, asset.name), data);
+  assert.equal(speechModelReady(model, [asset]), true);
+  await installSpeech(dir, signal, [asset], async () => { throw new Error('should not redownload'); });
+  await writeFile(join(model, asset.name), 'bad');
+  assert.equal(speechModelReady(model, [asset]), false);
+  await assert.rejects(installSpeech(dir, signal, [asset], async () => new Response(data)), /incomplete/);
+  assert.equal(await readFile(join(model, asset.name), 'utf8'), 'bad');
+  await rm(model, {recursive: true});
+  await mkdir(join(dir, 'external'));
+  await symlink(join(dir, 'external'), model);
+  await assert.rejects(installSpeech(dir, signal, [asset], async () => new Response(data)), /incomplete/);
+  assert.deepEqual(await readdir(join(dir, 'external')), []);
+  console.log('TTS installer: verification, cancellation, atomic staging and existing-install safety passed');
+} finally { await rm(dir, {recursive: true, force: true}); }

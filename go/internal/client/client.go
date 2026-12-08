@@ -21,6 +21,7 @@ import (
 type Client struct {
 	api          *protocol.ClientWithResponses
 	longAPI      *protocol.ClientWithResponses
+	downloadAPI  *protocol.ClientWithResponses
 	dialer       websocket.Dialer
 	endpointFile string
 }
@@ -53,6 +54,13 @@ func New(data, transport string) (*Client, error) {
 	c.api = api
 	c.longAPI, err = protocol.NewClientWithResponses("http://workspace", protocol.WithHTTPClient(&http.Client{
 		Transport: roundTripper, Timeout: 40 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}))
+	if err != nil {
+		return nil, err
+	}
+	c.downloadAPI, err = protocol.NewClientWithResponses("http://workspace", protocol.WithHTTPClient(&http.Client{
+		Transport: roundTripper, Timeout: 16 * time.Minute,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}))
 	if err != nil {

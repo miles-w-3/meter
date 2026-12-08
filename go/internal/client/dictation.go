@@ -39,7 +39,8 @@ func (c *Client) Dictate(ctx context.Context, pcm io.Reader, partial func(string
 	if event.Type != "ready" {
 		return "", errors.New("dictation session did not become ready")
 	}
-	if err := ws.SetReadDeadline(time.Now().Add(137 * time.Second)); err != nil {
+	// Allow the server's 125-second recording window and 60-second Nano finalization.
+	if err := ws.SetReadDeadline(time.Now().Add(187 * time.Second)); err != nil {
 		return "", err
 	}
 

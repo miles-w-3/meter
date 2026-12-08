@@ -7,9 +7,11 @@ node_modules/
 # Keep the root README; ignore other untracked Markdown notes.
 *.md
 !/README.md
+!docs/phonon-migration-plan.md
 
 # Generated build and local system files.
 *.bun-build
 .DS_Store
 __pycache__/
+speech/phonon-worker/target/
 *.py[cod]

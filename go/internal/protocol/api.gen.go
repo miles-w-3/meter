@@ -388,6 +388,24 @@ func (e ServerInfoDictation) Valid() bool {
 	}
 }
 
+// Defines values for ServerInfoDictationEngine.
+const (
+	Nano     ServerInfoDictationEngine = "nano"
+	Parakeet ServerInfoDictationEngine = "parakeet"
+)
+
+// Valid indicates whether the value is a known member of the ServerInfoDictationEngine enum.
+func (e ServerInfoDictationEngine) Valid() bool {
+	switch e {
+	case Nano:
+		return true
+	case Parakeet:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ServerInfoProtocol.
 const (
 	V1 ServerInfoProtocol = "v1"
@@ -454,6 +472,27 @@ func (e SettingsSource) Valid() bool {
 	case SettingsSourceSaved:
 		return true
 	case SettingsSourceUnconfigured:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SpeechStatusStatus.
+const (
+	SpeechStatusStatusModelMissing  SpeechStatusStatus = "model_missing"
+	SpeechStatusStatusReady         SpeechStatusStatus = "ready"
+	SpeechStatusStatusWorkerMissing SpeechStatusStatus = "worker_missing"
+)
+
+// Valid indicates whether the value is a known member of the SpeechStatusStatus enum.
+func (e SpeechStatusStatus) Valid() bool {
+	switch e {
+	case SpeechStatusStatusModelMissing:
+		return true
+	case SpeechStatusStatusReady:
+		return true
+	case SpeechStatusStatusWorkerMissing:
 		return true
 	default:
 		return false
@@ -1037,23 +1076,27 @@ type SelectionInput struct {
 
 // ServerInfo defines model for ServerInfo.
 type ServerInfo struct {
-	AgentPath       *string              `json:"agentPath,omitempty"`
-	AgentPathSource *string              `json:"agentPathSource,omitempty"`
-	Capabilities    []string             `json:"capabilities"`
-	Dictation       *ServerInfoDictation `json:"dictation,omitempty"`
-	Dirty           *bool                `json:"dirty,omitempty"`
-	Generation      *openapi_types.UUID  `json:"generation,omitempty"`
-	Id              openapi_types.UUID   `json:"id"`
-	Protocol        ServerInfoProtocol   `json:"protocol"`
-	Provider        string               `json:"provider"`
-	Ready           ServerInfoReady      `json:"ready"`
-	Revision        *string              `json:"revision,omitempty"`
-	Storage         *StorageInfo         `json:"storage,omitempty"`
-	Transport       *ServerInfoTransport `json:"transport,omitempty"`
+	AgentPath       *string                    `json:"agentPath,omitempty"`
+	AgentPathSource *string                    `json:"agentPathSource,omitempty"`
+	Capabilities    []string                   `json:"capabilities"`
+	Dictation       *ServerInfoDictation       `json:"dictation,omitempty"`
+	DictationEngine *ServerInfoDictationEngine `json:"dictationEngine,omitempty"`
+	Dirty           *bool                      `json:"dirty,omitempty"`
+	Generation      *openapi_types.UUID        `json:"generation,omitempty"`
+	Id              openapi_types.UUID         `json:"id"`
+	Protocol        ServerInfoProtocol         `json:"protocol"`
+	Provider        string                     `json:"provider"`
+	Ready           ServerInfoReady            `json:"ready"`
+	Revision        *string                    `json:"revision,omitempty"`
+	Storage         *StorageInfo               `json:"storage,omitempty"`
+	Transport       *ServerInfoTransport       `json:"transport,omitempty"`
 }
 
 // ServerInfoDictation defines model for ServerInfo.Dictation.
 type ServerInfoDictation string
+
+// ServerInfoDictationEngine defines model for ServerInfo.DictationEngine.
+type ServerInfoDictationEngine string
 
 // ServerInfoProtocol defines model for ServerInfo.Protocol.
 type ServerInfoProtocol string
@@ -1073,6 +1116,21 @@ type Settings struct {
 
 // SettingsSource defines model for Settings.Source.
 type SettingsSource string
+
+// SpeechSetting defines model for SpeechSetting.
+type SpeechSetting struct {
+	Enabled bool `json:"enabled"`
+}
+
+// SpeechStatus defines model for SpeechStatus.
+type SpeechStatus struct {
+	Downloading bool               `json:"downloading"`
+	Enabled     bool               `json:"enabled"`
+	Status      SpeechStatusStatus `json:"status"`
+}
+
+// SpeechStatusStatus defines model for SpeechStatus.Status.
+type SpeechStatusStatus string
 
 // StorageInfo defines model for StorageInfo.
 type StorageInfo struct {
@@ -1204,6 +1262,9 @@ type SetDefaultsJSONRequestBody = DefaultSettings
 
 // UpdateToolsJSONRequestBody defines body for UpdateTools for application/json ContentType.
 type UpdateToolsJSONRequestBody = ToolSettingsChange
+
+// SetSpeechSettingsJSONRequestBody defines body for SetSpeechSettings for application/json ContentType.
+type SetSpeechSettingsJSONRequestBody = SpeechSetting
 
 // SaveLayoutJSONRequestBody defines body for SaveLayout for application/json ContentType.
 type SaveLayoutJSONRequestBody = Layout
@@ -1546,6 +1607,20 @@ type ClientInterface interface {
 	// UpdateTools performs a PATCH /v1/settings/tools (the `UpdateTools` operationId) request.
 	// Takes a body of the `application/json` content type.
 	UpdateTools(ctx context.Context, body UpdateToolsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// InstallSpeech performs a POST /v1/tts/install (the `InstallSpeech` operationId) request.
+	InstallSpeech(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetSpeechSettingsWithBody performs a PUT /v1/tts/settings (the `SetSpeechSettings` operationId) request,
+	// with any type of body and a specified content type.
+	SetSpeechSettingsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetSpeechSettings performs a PUT /v1/tts/settings (the `SetSpeechSettings` operationId) request.
+	// Takes a body of the `application/json` content type.
+	SetSpeechSettings(ctx context.Context, body SetSpeechSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetSpeechStatus performs a GET /v1/tts/status (the `GetSpeechStatus` operationId) request.
+	GetSpeechStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetLayout performs a GET /v1/workspaces/{id} (the `GetLayout` operationId) request.
 	GetLayout(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2173,6 +2248,60 @@ func (c *Client) UpdateToolsWithBody(ctx context.Context, contentType string, bo
 // Takes a body of the `application/json` content type.
 func (c *Client) UpdateTools(ctx context.Context, body UpdateToolsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateToolsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// InstallSpeech performs a POST /v1/tts/install (the `InstallSpeech` operationId) request.
+func (c *Client) InstallSpeech(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewInstallSpeechRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetSpeechSettingsWithBody performs a PUT /v1/tts/settings (the `SetSpeechSettings` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) SetSpeechSettingsWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetSpeechSettingsRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetSpeechSettings performs a PUT /v1/tts/settings (the `SetSpeechSettings` operationId) request.
+// Takes a body of the `application/json` content type.
+func (c *Client) SetSpeechSettings(ctx context.Context, body SetSpeechSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetSpeechSettingsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetSpeechStatus performs a GET /v1/tts/status (the `GetSpeechStatus` operationId) request.
+func (c *Client) GetSpeechStatus(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetSpeechStatusRequest(c.Server)
 	if err != nil {
 		return nil, err
 	}
@@ -3556,6 +3685,100 @@ func NewUpdateToolsRequestWithBody(server string, contentType string, body io.Re
 	return req, nil
 }
 
+// NewInstallSpeechRequest constructs an http.Request for the InstallSpeech method
+func NewInstallSpeechRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/tts/install")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetSpeechSettingsRequest calls the generic SetSpeechSettings builder with application/json body
+func NewSetSpeechSettingsRequest(server string, body SetSpeechSettingsJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetSpeechSettingsRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSetSpeechSettingsRequestWithBody constructs an http.Request for the SetSpeechSettings method, with any body, and a specified content type
+func NewSetSpeechSettingsRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/tts/settings")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetSpeechStatusRequest constructs an http.Request for the GetSpeechStatus method
+func NewGetSpeechStatusRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/tts/status")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
 // NewGetLayoutRequest constructs an http.Request for the GetLayout method
 func NewGetLayoutRequest(server string, id string) (*http.Request, error) {
 	var err error
@@ -3910,6 +4133,26 @@ type ClientWithResponsesInterface interface {
 	// UpdateToolsWithResponse performs a PATCH /v1/settings/tools (the `UpdateTools` operationId) request.
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	UpdateToolsWithResponse(ctx context.Context, body UpdateToolsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateToolsResponse, error)
+
+	// InstallSpeechWithResponse performs a POST /v1/tts/install (the `InstallSpeech` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	InstallSpeechWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*InstallSpeechResponse, error)
+
+	// SetSpeechSettingsWithBodyWithResponse performs a PUT /v1/tts/settings (the `SetSpeechSettings` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	SetSpeechSettingsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetSpeechSettingsResponse, error)
+
+	// SetSpeechSettingsWithResponse performs a PUT /v1/tts/settings (the `SetSpeechSettings` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	SetSpeechSettingsWithResponse(ctx context.Context, body SetSpeechSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetSpeechSettingsResponse, error)
+
+	// GetSpeechStatusWithResponse performs a GET /v1/tts/status (the `GetSpeechStatus` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	GetSpeechStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSpeechStatusResponse, error)
 
 	// GetLayoutWithResponse performs a GET /v1/workspaces/{id} (the `GetLayout` operationId) request.
 	//
@@ -6120,6 +6363,213 @@ func (r UpdateToolsResponse) ContentType() string {
 	return ""
 }
 
+type InstallSpeechResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SpeechStatus
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Problem
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Problem
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Problem
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r InstallSpeechResponse) GetJSON200() *SpeechStatus {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r InstallSpeechResponse) GetJSON400() *Problem {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r InstallSpeechResponse) GetJSON404() *Problem {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r InstallSpeechResponse) GetJSON409() *Problem {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r InstallSpeechResponse) GetJSON500() *Problem {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r InstallSpeechResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r InstallSpeechResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r InstallSpeechResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r InstallSpeechResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetSpeechSettingsResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SpeechStatus
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Problem
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Problem
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Problem
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetSpeechSettingsResponse) GetJSON200() *SpeechStatus {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetSpeechSettingsResponse) GetJSON400() *Problem {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetSpeechSettingsResponse) GetJSON404() *Problem {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetSpeechSettingsResponse) GetJSON409() *Problem {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r SetSpeechSettingsResponse) GetJSON500() *Problem {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r SetSpeechSettingsResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetSpeechSettingsResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetSpeechSettingsResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetSpeechSettingsResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetSpeechStatusResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *SpeechStatus
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Problem
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Problem
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Problem
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetSpeechStatusResponse) GetJSON200() *SpeechStatus {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetSpeechStatusResponse) GetJSON400() *Problem {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetSpeechStatusResponse) GetJSON404() *Problem {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r GetSpeechStatusResponse) GetJSON409() *Problem {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetSpeechStatusResponse) GetJSON500() *Problem {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r GetSpeechStatusResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetSpeechStatusResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetSpeechStatusResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetSpeechStatusResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetLayoutResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -6762,6 +7212,50 @@ func (c *ClientWithResponses) UpdateToolsWithResponse(ctx context.Context, body 
 		return nil, err
 	}
 	return ParseUpdateToolsResponse(rsp)
+}
+
+// InstallSpeechWithResponse performs a POST /v1/tts/install (the `InstallSpeech` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) InstallSpeechWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*InstallSpeechResponse, error) {
+	rsp, err := c.InstallSpeech(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseInstallSpeechResponse(rsp)
+}
+
+// SetSpeechSettingsWithBodyWithResponse performs a PUT /v1/tts/settings (the `SetSpeechSettings` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) SetSpeechSettingsWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetSpeechSettingsResponse, error) {
+	rsp, err := c.SetSpeechSettingsWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetSpeechSettingsResponse(rsp)
+}
+
+// SetSpeechSettingsWithResponse performs a PUT /v1/tts/settings (the `SetSpeechSettings` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) SetSpeechSettingsWithResponse(ctx context.Context, body SetSpeechSettingsJSONRequestBody, reqEditors ...RequestEditorFn) (*SetSpeechSettingsResponse, error) {
+	rsp, err := c.SetSpeechSettings(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetSpeechSettingsResponse(rsp)
+}
+
+// GetSpeechStatusWithResponse performs a GET /v1/tts/status (the `GetSpeechStatus` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) GetSpeechStatusWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetSpeechStatusResponse, error) {
+	rsp, err := c.GetSpeechStatus(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetSpeechStatusResponse(rsp)
 }
 
 // GetLayoutWithResponse performs a GET /v1/workspaces/{id} (the `GetLayout` operationId) request.
@@ -8463,6 +8957,168 @@ func ParseUpdateToolsResponse(rsp *http.Response) (*UpdateToolsResponse, error) 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ToolsStatus
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseInstallSpeechResponse parses an HTTP response from a InstallSpeechWithResponse call
+func ParseInstallSpeechResponse(rsp *http.Response) (*InstallSpeechResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &InstallSpeechResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SpeechStatus
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetSpeechSettingsResponse parses an HTTP response from a SetSpeechSettingsWithResponse call
+func ParseSetSpeechSettingsResponse(rsp *http.Response) (*SetSpeechSettingsResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetSpeechSettingsResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SpeechStatus
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetSpeechStatusResponse parses an HTTP response from a GetSpeechStatusWithResponse call
+func ParseGetSpeechStatusResponse(rsp *http.Response) (*GetSpeechStatusResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetSpeechStatusResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest SpeechStatus
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

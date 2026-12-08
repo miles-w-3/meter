@@ -435,18 +435,39 @@ func stageFile(directory, pattern string, source io.Reader, mode os.FileMode) (p
 	return name, file.Close()
 }
 
-const (
-	modelName = "parakeet-eou-q8.gguf"
-	modelURL  = "https://huggingface.co/mudler/parakeet-cpp-gguf/resolve/07a08a3a405d20c5434b9a1442f6e6cf571f57ad/realtime_eou_120m-v1-q8_0.gguf?download=true"
-	modelSHA  = "62616b914d6f5a683a5dea672df055b57de5c49dddf871b8b44b9c814dc3d896"
-	modelSize = 176001472
-)
+type dictationModel struct {
+	name string
+	url  string
+	sha  string
+	size int64
+}
 
-func downloadModel(ctx context.Context, data string) error {
+var nanoModel = dictationModel{
+	name: "cohere-transcribe-2-nano-q4_k.gguf",
+	url:  "https://huggingface.co/cstr/cohere-transcribe-2.0-nano-GGUF/resolve/9a191d6b52e9f34aeb69411cb801c0ec4931f857/cohere-transcribe-2-nano-q4_k.gguf?download=true",
+	sha:  "8371a9b6f043166d2775094de78bf070f949959abb5739be247c5300b8deb3b6",
+	size: 283641920,
+}
+
+var parakeetModel = dictationModel{
+	name: "parakeet-eou-q8.gguf",
+	url:  "https://huggingface.co/mudler/parakeet-cpp-gguf/resolve/07a08a3a405d20c5434b9a1442f6e6cf571f57ad/realtime_eou_120m-v1-q8_0.gguf?download=true",
+	sha:  "62616b914d6f5a683a5dea672df055b57de5c49dddf871b8b44b9c814dc3d896",
+	size: 176001472,
+}
+
+func downloadModel(ctx context.Context, data, engine string) error {
+	if !validDictationEngine(engine) {
+		return errors.New("invalid dictation engine")
+	}
+	model := nanoModel
+	if engine == "parakeet" {
+		model = parakeetModel
+	}
 	if err := privateData(data); err != nil {
 		return err
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, modelURL, nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, model.url, nil)
 	if err != nil {
 		return err
 	}
@@ -465,13 +486,13 @@ func downloadModel(ctx context.Context, data string) error {
 		return fmt.Errorf("Hugging Face returned HTTP %d", response.StatusCode)
 	}
 	digest := sha256.New()
-	staged, err := stageFile(data, "model-*", io.TeeReader(io.LimitReader(response.Body, modelSize+1), digest), 0o600)
+	staged, err := stageFile(data, "model-*", io.TeeReader(io.LimitReader(response.Body, model.size+1), digest), 0o600)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(staged)
-	if hex.EncodeToString(digest.Sum(nil)) != modelSHA {
+	if hex.EncodeToString(digest.Sum(nil)) != model.sha {
 		return errors.New("downloaded model did not match the expected SHA-256")
 	}
-	return os.Rename(staged, filepath.Join(data, modelName))
+	return os.Rename(staged, filepath.Join(data, model.name))
 }

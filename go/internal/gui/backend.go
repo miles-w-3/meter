@@ -12,14 +12,17 @@ import (
 )
 
 type BackendControls struct {
-	Revision      string
-	Dirty         bool
-	StartupError  error
-	CanRedeploy   bool
-	Restart       func(context.Context, bool) (protocol.ServerInfo, error)
-	Download      func(context.Context) error
-	LoadAgentPath func() (string, error)
-	SaveAgentPath func(string) error
+	Revision            string
+	Dirty               bool
+	StartupError        error
+	CanRedeploy         bool
+	Restart             func(context.Context, bool) (protocol.ServerInfo, error)
+	Download            func(context.Context, string) error
+	LoadDictationEngine func() (string, error)
+	SaveDictationEngine func(string) error
+	DictationStatus     func(string) string
+	LoadAgentPath       func() (string, error)
+	SaveAgentPath       func(string) error
 }
 
 func (a *app) applyBackendInfo(info protocol.ServerInfo) {
@@ -66,6 +69,7 @@ func (a *app) backendPanel(c *ui.Context) {
 						a.settingsItem(c, "claude", "Claude Code")
 					}
 					a.settingsItem(c, "prompt", "Agent Prompt")
+					a.settingsItem(c, "voice", "Voice")
 					a.settingsItem(c, "tools", "Tools")
 					a.settingsItem(c, "diffs", "Diffs")
 				})
@@ -78,6 +82,8 @@ func (a *app) backendPanel(c *ui.Context) {
 						a.claudePanel(c)
 					case "prompt":
 						a.agentPromptPanel(c)
+					case "voice":
+						ui.Scroll(c).Grow(1).MinHeight(0).Children(func() { a.speechPanel(c) })
 					case "tools":
 						a.toolsPanel(c)
 					case "diffs":
@@ -114,6 +120,9 @@ func (a *app) settingsItem(c *ui.Context, section, label string) {
 		if section == "claude" {
 			a.claudeStatusAt = time.Time{}
 		}
+		if section == "voice" {
+			a.refreshSpeechStatus()
+		}
 	}
 }
 
@@ -130,33 +139,11 @@ func (a *app) backendStatus(c *ui.Context) {
 	if info.Revision != nil {
 		revision = *info.Revision
 	}
-	modelStatus := "Unavailable"
-	modelMissing := false
-	if info.Dictation != nil {
-		switch string(*info.Dictation) {
-		case "ready":
-			modelStatus = "Installed"
-		case "model_missing":
-			modelStatus, modelMissing = "Model missing", true
-		case "worker_missing":
-			modelStatus = "Worker missing"
-		}
-	} else if a.mayDictate {
-		modelStatus = "Installed"
-	}
-
 	ui.Column(c).Gap(12).Children(func() {
 		text(c, "Backend status", 16, ink).FontWeight(650)
 		text(c, state, 13, muted)
 		backendField(c, "Running revision", backendRevision(revision, info.Dirty != nil && *info.Dirty))
 		backendField(c, "Bundled revision", backendRevision(a.backend.Revision, a.backend.Dirty))
-		backendField(c, "Dictation", modelStatus)
-		if modelMissing {
-			text(c, "Download the 168 MiB model from Hugging Face for offline dictation.", 12, muted)
-			if action(c, "Download model", a.backendPending != "" || a.backend.Download == nil) {
-				a.runBackendAction("Download model")
-			}
-		}
 		a.agentPathSettings(c)
 		if a.backendNotice != "" {
 			text(c, clean(a.backendNotice), 12, muted)
@@ -188,6 +175,107 @@ func (a *app) backendStatus(c *ui.Context) {
 			}
 		})
 	})
+}
+
+func (a *app) dictationEngineSettings(c *ui.Context, info protocol.ServerInfo) {
+	if !a.dictationEngineLoaded && !a.dictationEnginePending && a.backend.LoadDictationEngine != nil && a.update != nil {
+		a.dictationEnginePending = true
+		load := a.backend.LoadDictationEngine
+		go func() {
+			engine, err := load()
+			a.update(func() {
+				a.dictationEnginePending, a.dictationEngineLoaded = false, true
+				if err != nil {
+					a.dictationEngineNotice = err.Error()
+					return
+				}
+				a.dictationEngineDraft, a.dictationEngineSaved = engine, engine
+			})
+		}()
+	}
+	if !a.dictationEngineLoaded {
+		backendField(c, "Dictation", "Loading…")
+		return
+	}
+	labels := []string{"Cohere Nano Q4", "Parakeet Q8"}
+	engines := []string{"nano", "parakeet"}
+	selected := labels[0]
+	if a.dictationEngineDraft == "parakeet" {
+		selected = labels[1]
+	}
+	pending := a.backendPending != "" || a.dictationEnginePending
+	ui.Row(c.Key("dictation-engine")).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
+		text(c, "Dictation engine", 12, muted).Grow(1)
+		before := selected
+		ui.Select(c, &selected, labels).Label("Dictation engine").Disabled(pending || a.backend.SaveDictationEngine == nil)
+		if selected != before {
+			for i, label := range labels {
+				if selected == label {
+					a.saveDictationEngine(engines[i])
+					break
+				}
+			}
+		}
+	})
+	status := "Unavailable"
+	if a.backend.DictationStatus != nil {
+		status = a.backend.DictationStatus(a.dictationEngineDraft)
+	} else if info.Dictation != nil {
+		status = string(*info.Dictation)
+	}
+	statusLabel := map[string]string{"ready": "Installed", "model_missing": "Model missing", "worker_missing": "Worker missing"}[status]
+	if statusLabel == "" {
+		statusLabel = "Unavailable"
+	}
+	backendField(c, "Selected engine status", statusLabel)
+	if status == "model_missing" {
+		text(c, "Download the selected model from Hugging Face for offline dictation.", 12, muted)
+		if action(c, "Download model", pending || a.backend.Download == nil) {
+			a.runBackendAction("Download model")
+		}
+	}
+	if status == "worker_missing" {
+		text(c, "The selected dictation worker is not installed.", 12, warning)
+	}
+	if info.DictationEngine != nil && string(*info.DictationEngine) != a.dictationEngineDraft {
+		text(c, "Restart the backend to use the selected engine. Currently running: "+dictationEngineLabel(string(*info.DictationEngine))+".", 12, muted)
+	}
+	if a.dictationDownloadNotice != "" {
+		text(c, clean(a.dictationDownloadNotice), 12, muted)
+	}
+	if a.dictationEngineNotice != "" {
+		text(c, clean(a.dictationEngineNotice), 12, warning)
+	}
+}
+
+func dictationEngineLabel(engine string) string {
+	if engine == "parakeet" {
+		return "Parakeet Q8"
+	}
+	return "Cohere Nano Q4"
+}
+
+func (a *app) saveDictationEngine(engine string) {
+	if a.dictationEnginePending || a.backend.SaveDictationEngine == nil {
+		return
+	}
+	a.dictationEngineDraft = engine
+	a.dictationDownloadNotice = ""
+	a.dictationEnginePending = true
+	save := a.backend.SaveDictationEngine
+	go func() {
+		err := save(engine)
+		a.update(func() {
+			a.dictationEnginePending = false
+			if err != nil {
+				a.dictationEngineDraft = a.dictationEngineSaved
+				a.dictationEngineNotice = err.Error()
+				return
+			}
+			a.dictationEngineSaved = engine
+			a.dictationEngineNotice = ""
+		})
+	}()
 }
 
 func (a *app) agentPathSettings(c *ui.Context) {
@@ -270,16 +358,20 @@ func (a *app) runBackendAction(operation string) {
 		return
 	}
 	a.backendPending = operation
-	a.backendNotice = map[string]string{
-		"Refresh": "Checking backend…", "Download model": "Downloading and verifying model…",
-		"Restart backend": "Restarting backend…", "Redeploy bundled backend": "Deploying bundled backend…",
-	}[operation]
+	if operation == "Download model" {
+		a.dictationDownloadNotice = "Downloading and verifying model…"
+	} else {
+		a.backendNotice = map[string]string{
+			"Refresh": "Checking backend…", "Restart backend": "Restarting backend…", "Redeploy bundled backend": "Deploying bundled backend…",
+		}[operation]
+	}
+	engine := a.dictationEngineDraft
 	go func() {
 		var info protocol.ServerInfo
 		var err error
 		switch operation {
 		case "Download model":
-			err = a.backend.Download(a.ctx)
+			err = a.backend.Download(a.ctx, engine)
 			info, _ = a.api.Info(a.ctx)
 		case "Restart backend", "Redeploy bundled backend":
 			info, err = a.backend.Restart(a.ctx, operation == "Redeploy bundled backend")
@@ -289,9 +381,16 @@ func (a *app) runBackendAction(operation string) {
 		a.update(func() {
 			a.backendPending = ""
 			a.applyBackendInfo(info)
-			a.backendNotice = ""
-			if err != nil {
-				a.backendNotice = err.Error()
+			if operation == "Download model" {
+				a.dictationDownloadNotice = ""
+				if err != nil {
+					a.dictationDownloadNotice = err.Error()
+				}
+			} else {
+				a.backendNotice = ""
+				if err != nil {
+					a.backendNotice = err.Error()
+				}
 			}
 			if (operation == "Restart backend" || operation == "Redeploy bundled backend") && a.backendOnline {
 				a.reload()

@@ -1,0 +1,7 @@
+Fallback license texts for crates that do not include them in the crates.io package.
+Revisions are from the corresponding package's .cargo_vcs_info.json.
+
+dasp_frame 0.11.0: https://github.com/rustaudio/dasp/tree/221b81038c528bf3fc364a8ab5cc4b2e52f7dbfc
+dasp_sample 0.11.0: https://github.com/rustaudio/sample/tree/97c3bb9b2363c0b46ac1633858bf1054fd02a980
+pulp-wasm-simd-flag 0.1.1: https://github.com/sarah-quinones/pulp/tree/5eb07fd7b68edf0a5e19f71737d315f72a510295
+xn 0.2.15: https://github.com/LaurentMazare/xn/tree/5e2ff0ac6da66d209858f5ab526d7d4e0317b0be

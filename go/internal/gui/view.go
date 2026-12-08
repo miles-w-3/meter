@@ -57,7 +57,7 @@ func (a *app) viewWithDictation(c *ui.Context, beginDictation func(uuid.UUID, *p
 		layout.TitleBar(c, layout.TitleBarOptions{
 			Label: "meter", MinHeight: 44,
 			Leading: func() {
-				ui.Image(c, firTitle).Size(23, 23)
+				ui.Image(c, titleImage()).Size(23, 23)
 				text(c, "meter", 17, ink).Font(monoFont).FontWeight(600)
 				if a.name != "default" {
 					text(c, a.name, 12, muted)

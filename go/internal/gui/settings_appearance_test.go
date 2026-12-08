@@ -25,6 +25,9 @@ func TestSetThemeSwitchesLiveAndSaves(t *testing.T) {
 	if accent != ui.Hex(palette.DeepSea.Accent) || background != ui.Hex(palette.DeepSea.Background) || theme.Accent != accent {
 		t.Fatal("GUI colors did not follow the palette")
 	}
+	if titleImage() != lighthouseTitle {
+		t.Fatal("Deep Sea should use the lighthouse title image")
+	}
 	if a.themeChoice != 1 {
 		t.Fatalf("picker shows %d", a.themeChoice)
 	}
@@ -32,5 +35,8 @@ func TestSetThemeSwitchesLiveAndSaves(t *testing.T) {
 	a.setTheme(&palette.Forest)
 	if accent != ui.Hex(palette.Forest.Accent) || saved != "forest" {
 		t.Fatal("switching back did not restore Forest")
+	}
+	if titleImage() != firTitle {
+		t.Fatal("Forest should use the fir title image")
 	}
 }

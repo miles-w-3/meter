@@ -31,13 +31,28 @@ var sourceSerif []byte
 //go:embed assets/fir-title.png
 var firTitlePNG []byte
 
-var firTitle = func() ui.ImageSource {
-	image, err := ui.DecodeImage(firTitlePNG)
+//go:embed assets/lighthouse-title.png
+var lighthouseTitlePNG []byte
+
+func decodeTitleImage(data []byte) ui.ImageSource {
+	image, err := ui.DecodeImage(data)
 	if err != nil {
 		panic(err)
 	}
 	return image
-}()
+}
+
+var (
+	firTitle        = decodeTitleImage(firTitlePNG)
+	lighthouseTitle = decodeTitleImage(lighthouseTitlePNG)
+)
+
+func titleImage() ui.ImageSource {
+	if palette.Active().Name == "deep-sea" {
+		return lighthouseTitle
+	}
+	return firTitle
+}
 
 var registerFonts = sync.OnceValue(func() error {
 	return errors.Join(

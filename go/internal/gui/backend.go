@@ -76,6 +76,7 @@ func (a *app) backendPanel(c *ui.Context) {
 					a.settingsItem(c, "prompt", "Agent Prompt")
 					a.settingsItem(c, "voice", "Voice")
 					a.settingsItem(c, "tools", "Tools")
+					a.settingsItem(c, "history", "History Search")
 					a.settingsItem(c, "diffs", "Diffs")
 				})
 				ui.Box(c).Width(1).Background(theme.Border)
@@ -93,6 +94,8 @@ func (a *app) backendPanel(c *ui.Context) {
 						ui.Scroll(c).Grow(1).MinHeight(0).Children(func() { a.speechPanel(c) })
 					case "tools":
 						a.toolsPanel(c)
+					case "history":
+						a.historySettingsPanel(c)
 					case "diffs":
 						a.diffsPanel(c)
 					default:
@@ -118,7 +121,7 @@ func (a *app) settingsItem(c *ui.Context, section, label string) {
 	row.Children(func() { text(c, label, 13, ink) })
 	if row.Clicked() {
 		a.settingsSection = section
-		if section == "tools" || section == "diffs" || section == "prompt" {
+		if section == "tools" || section == "history" || section == "diffs" || section == "prompt" {
 			a.refreshTools()
 		}
 		if section == "models" && !a.modelsLoaded && !a.modelsLoading {

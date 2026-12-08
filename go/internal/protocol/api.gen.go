@@ -1163,6 +1163,7 @@ type ToolSettingsChange struct {
 	ComputedDiffs *bool       `json:"computedDiffs,omitempty"`
 	DiffInline    *DiffInline `json:"diffInline,omitempty"`
 	DiffLayout    *DiffLayout `json:"diffLayout,omitempty"`
+	HistoryTools  *bool       `json:"historyTools,omitempty"`
 	ShowThinking  *bool       `json:"showThinking,omitempty"`
 	UserAgentsMd  *bool       `json:"userAgentsMd,omitempty"`
 	WebFetch      *struct {
@@ -1179,6 +1180,7 @@ type ToolsStatus struct {
 	ComputedDiffs bool       `json:"computedDiffs"`
 	DiffInline    DiffInline `json:"diffInline"`
 	DiffLayout    DiffLayout `json:"diffLayout"`
+	HistoryTools  *bool      `json:"historyTools,omitempty"`
 	ShowThinking  *bool      `json:"showThinking,omitempty"`
 	UserAgentsMd  *bool      `json:"userAgentsMd,omitempty"`
 	WebFetch      *struct {

@@ -35,6 +35,7 @@ node scripts/transcript-error-test.mjs
 node scripts/stream-frames-test.mjs
 node scripts/search-test.mjs
 node scripts/code-search-test.mjs
+node scripts/history-test.mjs
 node --test server/background-jobs.test.ts
 node scripts/background-integration.mjs
 node scripts/tool-clock-test.mjs

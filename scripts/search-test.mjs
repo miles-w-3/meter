@@ -94,12 +94,12 @@ async function toggle(webSearch) {
   return res.value.webSearch;
 }
 
-async function runSearch(name = "web-search") {
+async function runSearch(name = "web-search", content = "fixture:" + name) {
   const created = await request("/v1/conversations", "POST", { cwd: data });
   assert.equal(created.status, 201);
   const path = "/v1/conversations/" + created.value.id;
   assert.equal((await request(path + "/messages", "POST", {
-    content: "fixture:" + name, mode: "prompt", requestId: "one-search",
+    content, mode: "prompt", requestId: "one-search",
   })).status, 202);
   for (let i = 0; i < 200; i++) {
     const page = await request(path + "/entries");
@@ -118,6 +118,11 @@ try {
   assert.equal(initial.status, 200);
   assert.equal(initial.value.webSearch.enabled, true);
   assert.equal(initial.value.webFetch.enabled, true);
+  assert.equal(initial.value.historyTools, true);
+  const historyFixture = 'fixture:history_search {"query":"no history"}';
+  assert.equal((await runSearch("history-search", historyFixture)).toolSucceeded, true);
+  assert.equal((await request(settings, "PATCH", { historyTools: false })).value.historyTools, false);
+  assert.equal((await runSearch("history-search", historyFixture)).toolSucceeded, false);
   const fetch = await runSearch("web-fetch");
   assert.equal(fetch.toolSucceeded, false);
   assert.match(fetch.text, /blocked_destination/);
@@ -142,6 +147,9 @@ try {
   await stop();
 
   await start({ outage: false });
+  assert.equal((await request(settings)).value.historyTools, false);
+  assert.equal((await request(settings, "PATCH", { historyTools: true })).value.historyTools, true);
+  assert.equal((await runSearch("history-search", historyFixture)).toolSucceeded, true);
   const saved = (await request(settings)).value.webSearch;
   assert.equal(saved.enabled, false);
   assert.equal(saved.providers[1].enabled, false);

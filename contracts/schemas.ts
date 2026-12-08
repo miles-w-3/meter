@@ -42,6 +42,7 @@ export const toolSettings = z.strictObject({
   webSearch: z.strictObject({
     enabled: z.boolean(), providers: z.record(searchProvider, z.boolean()),
   }),
+  historyTools: z.boolean().default(true),
   showThinking: z.boolean().default(true),
   userAgentsMd: z.boolean().default(true),
   computedDiffs: z.boolean().default(true),
@@ -56,6 +57,7 @@ export const toolSettingsChange = z.strictObject({
     enabled: z.boolean().optional(),
     provider: searchProviderChange.optional(),
   }).optional(),
+  historyTools: z.boolean().optional(),
   showThinking: z.boolean().optional(),
   userAgentsMd: z.boolean().optional(),
   computedDiffs: z.boolean().optional(),
@@ -67,6 +69,7 @@ export const searchProviderStatus = z.object({
   status: z.enum(["ready", "disabled", "missing_key", "storage_rights_required", "rate_limited", "unavailable", "auth_error", "quota_exhausted"]),
 }).meta({ id: "SearchProviderStatus" });
 export const toolsStatus = z.object({
+  historyTools: z.boolean().optional(),
   webFetch: z.object({ enabled: z.boolean() }).optional(),
   showThinking: z.boolean().optional(),
   userAgentsMd: z.boolean().optional(),

@@ -125,6 +125,7 @@ export class WebSearch {
     const settings = this.preferences();
     return {
       webFetch: settings.webFetch,
+      historyTools: settings.historyTools,
       showThinking: settings.showThinking,
       userAgentsMd: settings.userAgentsMd,
       computedDiffs: settings.computedDiffs,

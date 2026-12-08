@@ -83,7 +83,17 @@ const webSearch = new WebSearch(() => workspaces.toolSettings());
 const claudeProviderId = "pi-claude-cli";
 const backgroundJobs = new BackgroundJobs(notice => queueBackgroundNotice(notice));
 const { harness, model, models, plugins, refreshTools, setClaudeEnabled, closeClaude } = await openHarness(
-  join(data, "durable.sqlite"), provider as Provider, webSearch, { claudeEnabled: workspaces.providerEnabled(claudeProviderId), claudeSessions: workspaces.providerSessions(claudeProviderId), computedDiffs: () => workspaces.toolSettings().computedDiffs, webFetchEnabled: () => workspaces.toolSettings().webFetch.enabled, backgroundJobs },
+  join(data, "durable.sqlite"), provider as Provider, webSearch, {
+    claudeEnabled: workspaces.providerEnabled(claudeProviderId),
+    claudeSessions: workspaces.providerSessions(claudeProviderId),
+    computedDiffs: () => workspaces.toolSettings().computedDiffs,
+    webFetchEnabled: () => workspaces.toolSettings().webFetch.enabled,
+    backgroundJobs,
+    history: {
+      enabled: () => workspaces.toolSettings().historyTools,
+      projectFor: (conversationId, cwd) => workspaces.projectFor(conversationId, cwd),
+    },
+  },
 );
 const generation = randomUUID();
 const capabilities = ["history", "retry-submit", "steer", "followup", "abort-target", "catalog", "workspace-layouts", "model-inventory", "model-defaults", "conversation-models", "tool-settings", "background-jobs"];

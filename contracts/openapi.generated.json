@@ -2830,6 +2830,9 @@
             },
             "additionalProperties": false
           },
+          "historyTools": {
+            "type": "boolean"
+          },
           "showThinking": {
             "type": "boolean"
           },
@@ -2890,6 +2893,9 @@
       "ToolsStatus": {
         "type": "object",
         "properties": {
+          "historyTools": {
+            "type": "boolean"
+          },
           "webFetch": {
             "type": "object",
             "properties": {

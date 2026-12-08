@@ -1,5 +1,6 @@
 import { mermaidCatalogTool } from "./tools/mermaid-catalog.ts";
 import { codeSearchTools } from "./tools/code-search.ts";
+import { historyTools, type HistoryOptions } from "./tools/history.ts";
 import { mermaidPreview } from "./fixtures/mermaid-preview.ts";
 import { join } from "node:path";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -61,6 +62,8 @@ function fixtureProvider() {
     if (prompt === "fixture:web-search" && !results.length) {
       return tool("web_search", { query: "Meter search fixture", limit: 2 });
     }
+    const historyCall = /^fixture:(history_search|history_read) (.+)$/.exec(prompt);
+    if (historyCall && !results.length) return tool(historyCall[1], JSON.parse(historyCall[2]));
     if (prompt === "fixture:tool-clock") {
       if (!results.length) return tool("bash", { command: "sleep 3" });
       return answer();
@@ -126,7 +129,7 @@ class LiveProbeEnv extends NodeExecutionEnv {
 
 export type Provider = string;
 
-export async function openHarness(db: string, provider: Provider, webSearch?: WebSearch, options?: { claudeEnabled?: boolean; claudeSessions?: ProviderSessions; computedDiffs?: () => boolean; webFetchEnabled?: () => boolean; backgroundJobs?: BackgroundJobs }) {
+export async function openHarness(db: string, provider: Provider, webSearch?: WebSearch, options?: { claudeEnabled?: boolean; claudeSessions?: ProviderSessions; computedDiffs?: () => boolean; webFetchEnabled?: () => boolean; backgroundJobs?: BackgroundJobs; history?: HistoryOptions }) {
   const useOpenAI = provider !== "fixture";
   // An empty provider is the normal server mode: it has no environment default.
   // Explicit providers are still accepted by direct harness callers and the live smoke test.
@@ -211,7 +214,17 @@ export async function openHarness(db: string, provider: Provider, webSearch?: We
   const fetchEnabled = () => options?.webFetchEnabled?.() ?? true;
   const fetchExtension = defineExtension({ name: "web-fetch", tools: [webFetchTool(fetchEnabled)] });
   let fetchInstalled = false;
+  const historyExtension = options?.history && defineExtension({ name: "history-tools", tools: historyTools(options.history) });
+  let historyInstalled = false;
   function refreshTools() {
+    if (historyExtension && options?.history) {
+      const historyAvailable = provider !== "openai-smoke" && options.history.enabled();
+      if (historyAvailable !== historyInstalled) {
+        historyInstalled = historyAvailable;
+        if (historyAvailable) registry.install(historyExtension);
+        else registry.uninstall(historyExtension);
+      }
+    }
     const fetchAvailable = provider !== "openai-smoke" && fetchEnabled();
     if (fetchAvailable !== fetchInstalled) {
       fetchInstalled = fetchAvailable;

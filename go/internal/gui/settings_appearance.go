@@ -6,46 +6,37 @@ import (
 )
 
 func (a *app) appearancePanel(c *ui.Context) {
-	ui.Column(c).Fill().Gap(16).Children(func() {
-		text(c, "Appearance", 16, ink).FontWeight(650)
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				text(c, "Color scheme", 13, ink).FontWeight(600)
-				text(c, "Switches right away. The terminal UI picks it up the next time it starts.", 12, muted)
-			})
-			labels := make([]string, len(palette.Palettes))
-			for i, p := range palette.Palettes {
-				labels[i] = p.Label
-				if p == palette.Active() {
-					a.themeChoice = i
-				}
+	settingsPage(c, "Appearance", func() {
+		labels := make([]string, len(palette.Palettes))
+		for i, p := range palette.Palettes {
+			labels[i] = p.Label
+			if p == palette.Active() {
+				a.themeChoice = i
 			}
-			previous := a.themeChoice
-			ui.Segmented(c, &a.themeChoice, labels...)
-			if a.themeChoice != previous {
-				a.setTheme(palette.Palettes[a.themeChoice])
-			}
-		})
+		}
+		if settingChoice(c, "color-scheme", "Color scheme", "", &a.themeChoice, false, labels...) {
+			a.setTheme(palette.Palettes[a.themeChoice])
+		}
 		themeSwatches(c, palette.Active())
 		if a.themeError != "" {
-			text(c, clean(a.themeError), 12, warning)
+			noticeLine(c, a.themeError)
 		}
-		if o := a.backend.ThemeOverride; o != "" {
-			text(c, "This launch was started with "+o+", which overrides the saved choice at startup.", 12, muted)
+		if a.backend.ThemeOverride != "" {
+			text(c, "This window was opened with a color scheme set from the command line. Your choice here is used from the next launch.", 12, muted)
 		}
 	})
 }
 
-// themeSwatches shows the scheme's surfaces and signal colors.
+// themeSwatches previews the active palette's surfaces and signal colors.
 func themeSwatches(c *ui.Context, p *palette.Palette) {
 	ui.Row(c).Gap(6).Children(func() {
-		for _, s := range []struct{ name, hex string }{
+		for _, swatch := range []struct{ name, hex string }{
 			{"Background", p.Background}, {"Surface", p.Surface}, {"Panel", p.Panel},
 			{"Accent", p.Accent}, {"Info", p.Info}, {"Warning", p.Warning},
 			{"Danger", p.Danger}, {"Branches", p.Fork},
 		} {
-			ui.Box(c.Key(s.name)).Size(22, 22).Radius(controlRadius).Background(ui.Hex(s.hex)).
-				Border(1, theme.Border).Tooltip(s.name)
+			ui.Box(c.Key(swatch.name)).Size(22, 22).Radius(controlRadius).Background(ui.Hex(swatch.hex)).
+				Border(1, theme.Border).Tooltip(swatch.name)
 		}
 	})
 }
@@ -62,7 +53,7 @@ func (a *app) setTheme(p *palette.Palette) {
 	a.themeError = ""
 	if a.backend.SaveTheme != nil {
 		if err := a.backend.SaveTheme(p.Name); err != nil {
-			a.themeError = "Applied, but not saved: " + err.Error()
+			a.themeError = "Changed for now, but couldn't save it for next time: " + err.Error()
 		}
 	}
 	if a.update != nil {

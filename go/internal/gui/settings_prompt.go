@@ -6,25 +6,26 @@ import (
 )
 
 func (a *app) agentPromptPanel(c *ui.Context) {
-	ui.Column(c).Fill().Gap(12).Children(func() {
-		text(c, "Agent Prompt", 16, ink).FontWeight(650)
+	settingsPage(c, "Agent prompt", func() {
 		if !a.backendOnline {
-			text(c, "Backend unavailable", 13, muted)
+			text(c, "Not connected to the meter service.", 13, muted)
 			return
 		}
 		if a.toolsError != "" {
-			text(c, clean(a.toolsError), 12, warning)
+			noticeLine(c, a.toolsError)
 		}
-		if !a.toolsLoaded || a.toolsStatus.UserAgentsMd == nil {
-			text(c, "Agent prompt settings unavailable", 13, muted)
+		if !a.toolsLoaded {
+			text(c, "Loading…", 13, muted)
 			return
 		}
-		enabled := *a.toolsStatus.UserAgentsMd
-		previous := enabled
-		ui.Checkbox(c, &enabled, "Load ~/AGENTS.md").Disabled(a.toolsPending)
-		if enabled != previous {
+		if a.toolsStatus.UserAgentsMd == nil {
+			text(c, "Not available with this version of the service. Restart it from Connection to update.", 13, muted)
+			return
+		}
+		if enabled, changed := settingSwitch(c, "agents-md", "Use personal instructions",
+			"Adds ~/AGENTS.md to new conversations. Existing conversations keep the instructions they started with.",
+			*a.toolsStatus.UserAgentsMd, a.toolsPending); changed {
 			a.updateTools(protocol.ToolSettingsChange{UserAgentsMd: &enabled})
 		}
-		text(c, "Read personal instructions when starting a new conversation. Existing conversations keep their original instructions.", 12, muted)
 	})
 }

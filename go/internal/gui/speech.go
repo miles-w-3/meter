@@ -47,7 +47,7 @@ func (a *app) toggleSpeech(id uuid.UUID, p *pane) {
 				a.speech = nil
 				a.refreshSpeechStatus()
 				if err != nil && ctx.Err() == nil {
-					p.notice = fmt.Sprintf("Speech: %v", err)
+					p.notice = fmt.Sprintf("Couldn't read aloud: %v", err)
 				}
 			}
 		})
@@ -77,7 +77,7 @@ func (a *app) observeSpeech(id uuid.UUID, p *pane, old []protocol.Entry, event c
 			select {
 			case s.text <- paragraph:
 			default:
-				p.notice = "Speech queue is full"
+				p.notice = "Stopped reading aloud: replies arrived faster than they could be read."
 				a.stopSpeech()
 				return
 			}
@@ -121,59 +121,47 @@ func (a *app) setSpeechEnabled(enabled bool) {
 	}()
 }
 func (a *app) speechPanel(c *ui.Context) {
-	ui.Column(c).Gap(12).Children(func() {
-		text(c, "Voice", 16, ink).FontWeight(650)
-		text(c, "Dictation", 14, ink).FontWeight(650)
+	settingsPage(c, "Voice", func() {
+		sectionHeading(c, "Dictation")
 		a.dictationEngineSettings(c, a.backendInfo)
-		text(c, "Text-to-speech", 14, ink).FontWeight(650)
-		label := "Enable text-to-speech"
-		if a.speechEnabled {
-			label = "Disable text-to-speech"
-		}
-		toggle := ui.ButtonBase(c).Label(label).Role(ui.RoleToggleButton).Checked(a.speechEnabled).Tooltip(label).Padding(6, 8).Radius(4).Background(panel)
-		toggle.Children(func() {
-			state := "Off"
-			if a.speechEnabled {
-				state = "On"
-			}
-			text(c, "Text-to-speech: "+state, 13, ink)
-		})
-		if toggle.Clicked() && !a.speechDownloading {
-			a.setSpeechEnabled(!a.speechEnabled)
-		}
+		sectionHeading(c, "Read aloud")
 		status := string(a.speechStatus.Status)
-		state := map[string]string{"ready": "Ready", "model_missing": "Model not installed", "worker_missing": "Speech worker not installed"}[status]
-		if state == "" {
-			state = "Checking…"
+		downloading := a.speechStatus.Downloading || a.speechDownloading
+		description := map[string]string{
+			"ready":          "Adds a speaker button to each conversation. The voice runs on this computer.",
+			"model_missing":  "Needs a one-time download of about 62 MB. The voice then runs on this computer.",
+			"worker_missing": "This build is missing the speech worker. Install a complete Meter build, then restart the service and reopen Voice settings.",
+		}[status]
+		switch {
+		case downloading:
+			description = "Downloading the voice…"
+		case description == "":
+			description = "Checking…"
 		}
-		if a.speechStatus.Downloading || a.speechDownloading {
-			state = "Downloading…"
+		if enabled, changed := settingSwitch(c, "tts", "Read replies aloud", description, a.speechEnabled, a.speechDownloading); changed {
+			a.setSpeechEnabled(enabled)
 		}
-		backendField(c, "Phonon 31M English Q8 · Zoey", state)
-		if status == "worker_missing" {
-			text(c, "This Meter installation is missing its speech worker. Install a complete Meter build, then restart the backend and reopen Voice settings.", 12, warning)
-		}
-		if status == "model_missing" {
-			text(c, "Download the Phonon model and Zoey voice for offline speech (about 62 MiB). Existing Pocket downloads are not removed.", 12, muted)
-			if action(c, "Download speech model", a.speechDownloading) {
-				a.speechDownloading = true
-				go func() {
-					err := a.api.InstallSpeech(a.ctx)
-					status, statusErr := a.api.SpeechStatus(a.ctx)
-					a.update(func() {
-						a.speechDownloading = false
+		if status == "model_missing" && !downloading && action(c, "Download voice", a.speechDownloading) {
+			a.speechDownloading = true
+			a.speechNotice = ""
+			go func() {
+				err := a.api.InstallSpeech(a.ctx)
+				status, statusErr := a.api.SpeechStatus(a.ctx)
+				a.update(func() {
+					a.speechDownloading = false
+					if statusErr == nil {
 						a.speechStatus = status
-						if err != nil {
-							a.speechNotice = err.Error()
-						} else if statusErr != nil {
-							a.speechNotice = statusErr.Error()
-						}
-					})
-				}()
-			}
+					}
+					if err != nil {
+						a.speechNotice = err.Error()
+					} else if statusErr != nil {
+						a.speechNotice = statusErr.Error()
+					}
+				})
+			}()
 		}
 		if a.speechNotice != "" {
-			text(c, clean(a.speechNotice), 12, muted)
+			noticeLine(c, a.speechNotice)
 		}
 	})
 }

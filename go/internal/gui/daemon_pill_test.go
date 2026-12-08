@@ -25,13 +25,13 @@ func TestDaemonPillIgnoresEmptyPanes(t *testing.T) {
 		a.daemonPill(c)
 	}, 300, 60)
 	driver.Frame()
-	if driver.HasText("Reconnecting") || !driver.HasText("Local daemon") {
+	if driver.HasText("Reconnecting") || !driver.HasText("Connected") {
 		t.Fatalf("online backend with only an empty pane: %v", driver.Texts())
 	}
 
 	a.backendOnline = false
 	driver.Frame()
-	if driver.HasText("Local daemon") || !driver.HasText("Backend offline") {
+	if driver.HasText("Connected") || !driver.HasText("Disconnected") {
 		t.Fatalf("offline backend should not look healthy: %v", driver.Texts())
 	}
 	a.backendPending = "Restart backend"
@@ -51,7 +51,7 @@ func TestDaemonStatusCountsOnlyConversationStreams(t *testing.T) {
 		t.Fatalf("every conversation stream down = %q", label)
 	}
 	watching.connected = true
-	if label, _ := a.daemonStatus(); label != "Local daemon" {
+	if label, _ := a.daemonStatus(); label != "Connected" {
 		t.Fatalf("a connected stream beside an empty pane = %q", label)
 	}
 	a.loaded = false

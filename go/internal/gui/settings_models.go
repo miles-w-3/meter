@@ -113,73 +113,73 @@ func (a *app) setProviderSessions(id string, sessions protocol.ProviderSessions)
 }
 
 func (a *app) modelsPanel(c *ui.Context) {
-	ui.Column(c).Fill().Gap(10).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			text(c, "Models", 16, ink).FontWeight(650).Grow(1)
-			if action(c, "Refresh", a.modelsLoading) {
-				a.refreshModels()
-			}
-		})
-		if a.modelsLoading {
-			text(c, "Loading provider and model inventory…", 12, muted)
-		}
+	settingsPage(c, "Models", func() {
 		if a.modelsError != "" {
-			text(c, clean(a.modelsError), 12, warning)
+			noticeLine(c, a.modelsError)
 		}
 		if !a.modelsLoaded {
+			text(c, "Loading models…", 13, muted)
 			return
 		}
-		defaultModel := "Not configured"
-		if m := a.modelDefaults.Model; m != nil {
-			defaultModel = m.Provider + " / " + m.ModelId
-		}
-		thinking := "Model default"
-		if a.modelDefaults.ThinkingLevel != nil {
-			thinking = string(*a.modelDefaults.ThinkingLevel)
-		}
-		backendField(c, "Default for new conversations", defaultModel+" · "+thinking)
-		a.modelChip(c, protocol.LayoutNode{}, &a.defaultModelPane, false)
-		text(c, "Existing Pi credentials are detected on the backend. Choose a default here or override it in each conversation.", 12, muted)
-		ui.TextInputBase(c, &a.modelsFilter).Placeholder("Filter providers and models").Label("Filter providers and models").Padding(7, 9).Radius(6).Background(panel)
-		ui.Scroll(c).Grow(1).MinHeight(0).Children(func() {
-			ui.Column(c).Gap(9).Children(func() {
-				filter := strings.ToLower(strings.TrimSpace(a.modelsFilter))
-				sectionLabel(c, "PROVIDERS")
-				providerCount := 0
-				for _, p := range a.modelsInventory.Providers {
-					if filter != "" && !strings.Contains(strings.ToLower(p.Id+" "+p.Name), filter) {
-						continue
-					}
-					providerCount++
-					a.providerStatus(c, p)
-				}
-				if providerCount == 0 {
-					text(c, "No matching providers", 12, muted)
-				}
-				sectionLabel(c, "MODELS")
-				shown, total := 0, 0
-				for _, m := range a.modelsInventory.Models {
-					if filter != "" && !strings.Contains(strings.ToLower(m.Provider+" "+m.ModelId+" "+m.Name), filter) {
-						continue
-					}
-					total++
-					if shown >= 100 {
-						continue
-					}
-					shown++
-					ui.Row(c.Key(m.Provider + "/" + m.ModelId)).Gap(8).Children(func() {
-						text(c, clean(m.Name), 12, ink).Grow(1).SingleLine()
-						text(c, clean(m.Provider), 11, muted).NoWrap()
-					})
-				}
-				if total == 0 {
-					text(c, "No matching models", 12, muted)
-				} else if total > shown {
-					text(c, fmt.Sprintf("Showing %d of %d models. Filter to narrow the list.", shown, total), 12, muted)
-				}
-			})
+		settingRow(c, "default-model", "Default model", "Used for new conversations. Change it for any conversation from its pane.", func() {
+			a.modelChip(c, protocol.LayoutNode{}, &a.defaultModelPane, false)
 		})
+		sectionHeading(c, "Providers")
+		text(c, "Sign-ins from Pi are picked up automatically.", 12, muted)
+		if len(a.modelsInventory.Providers) > 8 {
+			ui.TextInputBase(c, &a.modelsFilter).Placeholder("Filter providers").Label("Filter providers").Padding(7, 9).Radius(inputRadius).Background(panel)
+		}
+		filter := strings.ToLower(strings.TrimSpace(a.modelsFilter))
+		shown := 0
+		for _, provider := range a.modelsInventory.Providers {
+			if filter != "" && !strings.Contains(strings.ToLower(provider.Id+" "+provider.Name), filter) {
+				continue
+			}
+			shown++
+			a.providerRow(c, provider)
+		}
+		if shown == 0 {
+			text(c, "No matching providers", 12, muted)
+		}
 	})
+}
+
+// providerRow is a provider as the Models page shows it: whether it is
+// signed in, and a switch to use it.
+func (a *app) providerRow(c *ui.Context, p protocol.ProviderInfo) {
+	on := p.Enabled == nil || *p.Enabled
+	status := providerStatusLabel(string(p.Status))
+	if !on {
+		status = "Off"
+	}
+	ui.Column(c.Key("provider-" + p.Id)).FillWidth().Gap(4).Children(func() {
+		settingRow(c, "row", clean(p.Name), status, func() {
+			if p.ExternalAuth != nil && on && action(c, "Check sign-in", a.modelsLoading) {
+				a.refreshProvider(p.Id)
+			}
+			if p.Enabled != nil {
+				value := *p.Enabled
+				ui.Switch(c, &value).Label("Use "+clean(p.Name)).Disabled(a.modelsLoading)
+				if value != *p.Enabled {
+					a.setProvider(p.Id, value)
+				}
+			}
+		})
+		if p.ExternalAuth != nil && on && p.Status != protocol.ProviderInfoStatusConfigured {
+			text(c, clean(*p.ExternalAuth), 12, muted)
+		}
+	})
+}
+
+// providerStatusLabel is a provider's sign-in state in plain words.
+func providerStatusLabel(status string) string {
+	switch status {
+	case "configured":
+		return "Signed in"
+	case "unconfigured":
+		return "Not signed in"
+	}
+	return "Sign-in status unknown"
 }
 
 func (a *app) providerStatus(c *ui.Context, p protocol.ProviderInfo) {

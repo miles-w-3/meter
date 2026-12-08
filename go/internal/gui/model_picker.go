@@ -59,31 +59,31 @@ func (a *app) providerStatusFor(id string) string {
 
 func (a *app) modelChip(c *ui.Context, node protocol.LayoutNode, p *pane, locked bool) {
 	current := a.paneSelection(p)
-	label, tooltip := "Choose model", "Choose a model and thinking level"
+	label, tooltip := "Choose model", "Choose a model and how much it thinks"
 	if current.Model != nil {
 		name := current.Model.ModelId
 		if model := a.modelInfo(*current.Model); model != nil {
 			name = model.Name
 		}
-		label = name + " · " + string(current.ThinkingLevel)
-		tooltip = current.Model.Provider + " / " + current.Model.ModelId + " · " + string(current.ThinkingLevel)
+		label = name + " · " + thinkingLabel(string(current.ThinkingLevel))
+		tooltip = name + " from " + current.Model.Provider + " · thinking " + strings.ToLower(thinkingLabel(string(current.ThinkingLevel)))
 		if a.modelsLoaded && a.modelInfo(*current.Model) == nil {
 			label += " · unavailable"
-			tooltip += " (not in the current catalog)"
+			tooltip += ". This model is no longer offered."
 		} else if a.modelsLoaded && a.providerStatusFor(current.Model.Provider) != "configured" {
 			label += " · unavailable"
-			tooltip += " (provider authentication is not available)"
+			tooltip += ". Sign in to " + current.Model.Provider + " in Settings → Models."
 		}
 	}
 	if locked {
-		tooltip += " · Available when the conversation is idle and connected"
+		tooltip += ". Can be changed while the conversation isn't running."
 	}
-	button := ui.ButtonBase(c.Key("model-chip")).Label("Choose model and thinking").Tooltip(tooltip).MaxWidth(220).MinWidth(0).Shrink(1).Clip().
+	button := ui.ButtonBase(c.Key("model-chip")).Label("Choose model and thinking").Tooltip(tooltip).MaxWidth(240).MinWidth(0).Shrink(1).Clip().
 		Padding(2, 8).Radius(controlRadius).Border(1, theme.Border).Disabled(locked || p.modelPicker.pending)
 	if button.Hovered() && !locked {
 		button.Background(panel)
 	}
-	button.Children(func() { text(c, label+" ⌄", 12, muted).Font(monoFont).MinWidth(0).Shrink(1).SingleLine() })
+	button.Children(func() { text(c, label+" ⌄", 12, muted).MinWidth(0).Shrink(1).SingleLine() })
 	if button.Clicked() {
 		picker := &p.modelPicker
 		picker.open, picker.query, picker.error, picker.index = true, "", "", 0
@@ -139,6 +139,9 @@ func (a *app) choosePickerModel(picker *modelPickerState, model protocol.ModelIn
 	}
 }
 
+// modelPickerPanel applies what is chosen at once: a model when it is
+// clicked, leaving the picker open to adjust thinking, and a thinking level
+// when it is clicked, closing the picker. Enter applies the highlighted model.
 func (a *app) modelPickerPanel(c *ui.Context, node protocol.LayoutNode, p *pane) {
 	picker := &p.modelPicker
 	if picker.query != picker.lastQuery {
@@ -148,9 +151,16 @@ func (a *app) modelPickerPanel(c *ui.Context, node protocol.LayoutNode, p *pane)
 	if picker.index >= len(items) {
 		picker.index = 0
 	}
+	choose := func(model protocol.ModelInfo, close bool) {
+		if picker.pending || a.providerStatusFor(model.Provider) != "configured" {
+			return
+		}
+		a.choosePickerModel(picker, model)
+		a.applyModelSelection(node, p, close)
+	}
 	ui.Column(c).Width(410).Padding(14).Gap(10).Children(func() {
-		text(c, "Model & thinking", 15, ink).FontWeight(650)
-		ui.TextInputBase(c, &picker.query).Label("Search models").Placeholder("Search models or providers…").AutoFocus().Padding(8, 10).Radius(6).Background(panel).OnTextKey(func(k ui.TextKey) bool {
+		pageTitle(c, "Model")
+		ui.TextInputBase(c, &picker.query).Label("Search models").Placeholder("Search models or providers…").AutoFocus().Padding(8, 10).Radius(inputRadius).Background(panel).OnTextKey(func(k ui.TextKey) bool {
 			if k.Mods != 0 || len(items) == 0 {
 				return false
 			}
@@ -164,9 +174,7 @@ func (a *app) modelPickerPanel(c *ui.Context, node protocol.LayoutNode, p *pane)
 				picker.scroll.Y = max(0, float32(picker.index*34)-180)
 				return true
 			case ui.KeyEnter:
-				if a.providerStatusFor(items[picker.index].Provider) == "configured" {
-					a.choosePickerModel(picker, items[picker.index])
-				}
+				choose(items[picker.index], true)
 				return true
 			}
 			return false
@@ -175,7 +183,7 @@ func (a *app) modelPickerPanel(c *ui.Context, node protocol.LayoutNode, p *pane)
 			text(c, "Loading models…", 12, muted)
 		}
 		if a.modelsError != "" {
-			text(c, clean(a.modelsError), 12, warning)
+			noticeLine(c, a.modelsError)
 		}
 		ui.Scroll(c).TrackScroll(&picker.scroll).Height(230).Children(func() {
 			ui.Column(c).Gap(2).Children(func() {
@@ -183,7 +191,7 @@ func (a *app) modelPickerPanel(c *ui.Context, node protocol.LayoutNode, p *pane)
 					status := a.providerStatusFor(model.Provider)
 					available := status == "configured"
 					chosen := picker.draft.Model.Provider == model.Provider && picker.draft.Model.ModelId == model.ModelId
-					row := ui.ButtonBase(c.Key(model.Provider+"/"+model.ModelId)).Label(model.Name+" · "+model.Provider).FillWidth().MinHeight(32).Padding(6, 8).Radius(5).Disabled(!available)
+					row := ui.ButtonBase(c.Key(model.Provider+"/"+model.ModelId)).Label(model.Name+" · "+model.Provider).FillWidth().MinHeight(32).Padding(6, 8).Radius(5).Disabled(!available || picker.pending)
 					if chosen || i == picker.index {
 						row.Background(selectedFill)
 					}
@@ -195,13 +203,13 @@ func (a *app) modelPickerPanel(c *ui.Context, node protocol.LayoutNode, p *pane)
 						text(c, mark+model.Name, 12, ink).Grow(1).SingleLine()
 						label := model.Provider
 						if !available {
-							label += " · " + status
+							label += " · " + strings.ToLower(providerStatusLabel(status))
 						}
 						text(c, label, 11, muted).SingleLine().MaxWidth(150)
 					})
 					if row.Clicked() {
 						picker.index = i
-						a.choosePickerModel(picker, model)
+						choose(model, false)
 					}
 				}
 				if a.modelsLoaded && len(items) == 0 {
@@ -210,47 +218,53 @@ func (a *app) modelPickerPanel(c *ui.Context, node protocol.LayoutNode, p *pane)
 			})
 		})
 		if selected := a.modelInfo(picker.draft.Model); selected != nil {
-			text(c, clean(selected.Name), 13, ink).FontWeight(600).SingleLine()
 			if len(selected.ThinkingLevels) <= 1 {
-				text(c, "Thinking not configurable", 12, muted)
+				text(c, "This model has no thinking options.", 12, muted)
 			} else {
-				ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-					text(c, "Thinking", 11, muted)
-					for _, level := range selected.ThinkingLevels {
-						button := ui.ButtonBase(c.Key(string(level))).Label("Thinking "+string(level)).Padding(5, 6).Radius(5)
-						if string(level) == string(picker.draft.ThinkingLevel) {
-							button.Background(selectedFill)
-						}
-						button.Children(func() { text(c, string(level), 11, ink) })
-						if button.Clicked() {
-							picker.draft.ThinkingLevel = protocol.ThinkingLevel(level)
-						}
+				labels := make([]string, len(selected.ThinkingLevels))
+				index := 0
+				for i, level := range selected.ThinkingLevels {
+					labels[i] = thinkingLabel(string(level))
+					if string(level) == string(picker.draft.ThinkingLevel) {
+						index = i
 					}
-				})
+				}
+				before := index
+				// Keep one accessible radio group and wrap only when its choices
+				// exceed the available width.
+				ui.RadioGroup(c, func() {
+					for i := range labels {
+						i := i
+						button := ui.RadioBase(c.Key(i), &index, i).Label(labels[i]).Padding(6, 9).Radius(5).Shrink(0).Disabled(picker.pending)
+						if index == i {
+							button.Background(selectedFill)
+						} else if button.Hovered() {
+							button.Background(panel)
+						}
+						button.Children(func() { text(c, labels[i], 12, ink).SingleLine() })
+					}
+				}).Label("Thinking level").Row().Wrap().FillWidth().Gap(4)
+				if index != before {
+					picker.draft.ThinkingLevel = protocol.ThinkingLevel(selected.ThinkingLevels[index])
+					a.applyModelSelection(node, p, true)
+				}
 			}
 		}
 		if picker.error != "" {
-			text(c, clean(picker.error), 12, warning)
+			noticeLine(c, picker.error)
 		}
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			if action(c, "Provider settings", picker.pending) {
-				picker.open = false
-				a.settingsSection = "models"
-				a.backendOpen = true
-			}
-			ui.Box(c).Grow(1)
-			if action(c, "Cancel", picker.pending) {
-				picker.open = false
-			}
-			valid := a.modelInfo(picker.draft.Model) != nil && a.providerStatusFor(picker.draft.Model.Provider) == "configured"
-			if action(c, "Apply", !valid || picker.pending) {
-				a.applyModelSelection(node, p)
-			}
-		})
+		if action(c, "Manage providers", picker.pending) {
+			picker.open = false
+			a.settingsSection = "models"
+			a.loadSettingsSection("models")
+			a.backendOpen = true
+		}
 	})
 }
 
-func (a *app) applyModelSelection(node protocol.LayoutNode, p *pane) {
+// applyModelSelection saves the picker's choice, closing the picker when
+// close is set.
+func (a *app) applyModelSelection(node protocol.LayoutNode, p *pane, close bool) {
 	picker := &p.modelPicker
 	selected := picker.draft
 	if p == &a.defaultModelPane {
@@ -266,7 +280,7 @@ func (a *app) applyModelSelection(node protocol.LayoutNode, p *pane) {
 					return
 				}
 				a.modelDefaults = updated
-				picker.open = false
+				picker.open = picker.open && !close
 				a.rememberModel(selected.Model)
 			})
 		}()
@@ -274,7 +288,7 @@ func (a *app) applyModelSelection(node protocol.LayoutNode, p *pane) {
 	}
 	if node.ConversationId == nil {
 		p.modelDraft = &selected
-		picker.open = false
+		picker.open = picker.open && !close
 		a.rememberModel(selected.Model)
 		return
 	}
@@ -295,7 +309,9 @@ func (a *app) applyModelSelection(node protocol.LayoutNode, p *pane) {
 					break
 				}
 			}
-			picker.open = false
+			model := selected.Model
+			picker.expected = protocol.Selection{Model: &model, ThinkingLevel: protocol.ThinkingLevel(selected.ThinkingLevel)}
+			picker.open = picker.open && !close
 			a.rememberModel(selected.Model)
 		})
 	}()

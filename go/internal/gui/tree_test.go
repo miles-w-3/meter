@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -48,6 +49,28 @@ func TestTreePreviewLoadsPagesAndAvoidsRepeatedAncestors(t *testing.T) {
 	}
 }
 
+func TestTreeRevealsSelectionOnOpenWithoutFollowingUserScroll(t *testing.T) {
+	preview := &treePreview{selected: "entry:90", revealSelection: true, collapsed: make(map[string]bool)}
+	for i := range 100 {
+		preview.rows = append(preview.rows, treePreviewRow{id: fmt.Sprintf("entry:%d", i), label: fmt.Sprintf("message %d", i), entryID: fmt.Sprint(i), kind: "assistant", current: i == 90})
+	}
+	a := &app{}
+	driver := ui.NewTester(func(c *ui.Context) { a.treePane(c, preview) }, 800, 450)
+	driver.Frame()
+	driver.Frame()
+	if preview.scroll.Y <= 0 {
+		t.Fatalf("selected entry was not scrolled into view: %+v", preview.scroll)
+	}
+	if err := driver.Click("Select entry:90"); err != nil {
+		t.Fatalf("selected entry should be visible: %v", err)
+	}
+	preview.scroll.Y = 0
+	driver.Frame()
+	if preview.scroll.Y != 0 {
+		t.Fatalf("tree should not force the user back to the selection: %+v", preview.scroll)
+	}
+}
+
 func TestTreeDoubleEscapePreservesDraft(t *testing.T) {
 	id := uuid.New()
 	p := &pane{conversation: "1", connected: true}
@@ -67,10 +90,10 @@ func TestTreeDoubleEscapePreservesDraft(t *testing.T) {
 		}
 	}, 800, 600)
 	driver.Frame()
-	if !driver.HasText("Conversation tree") {
+	if !driver.HasText("Conversation history") {
 		t.Fatalf("tree dialog missing: %v", driver.Texts())
 	}
-	if err := driver.Click("Close tree"); err != nil {
+	if err := driver.Click("Close history"); err != nil {
 		t.Fatal(err)
 	}
 	if a.tree != nil {
@@ -216,7 +239,12 @@ func TestPinnedPaneCannotAccidentallySendToLiveConversation(t *testing.T) {
 	driver := ui.NewTester(func(c *ui.Context) { a.renderPane(c, protocol.Project{}, &tab, node) }, 600, 400)
 	driver.Frame()
 	_, hasComposer := driver.Find("Message 1")
-	if !driver.HasText("Tree preview · send a message to branch conversation") || hasComposer {
+	if !driver.HasText("Viewing an earlier point. Send a message to branch from here.") || hasComposer {
 		t.Fatalf("pinned pane must not show a live composer: %v", driver.Texts())
+	}
+	for _, label := range []string{"Change folder", "Choose model and thinking", "Conversation history"} {
+		if _, ok := driver.Find(label); !ok {
+			t.Errorf("historical pane should retain %q", label)
+		}
 	}
 }

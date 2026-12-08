@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/png"
 	"math"
+	"slices"
 	"time"
 
 	"golang.org/x/image/draw"
@@ -64,7 +65,7 @@ func (a *app) screenWatchButton(c *ui.Context, paneID uuid.UUID, p *pane) {
 	p.screenWatch.defaults()
 	label := "Watch screen"
 	if p.screenWatch.active {
-		label = "Screen watch active"
+		label = "Watching screen"
 	}
 	button := iconButton(c, screenWatchIcon, label, !p.connected || !screenCaptureSupported()).Margin(0, 4, 0, 0)
 	if p.screenWatch.active {
@@ -81,51 +82,45 @@ func (a *app) screenWatchButton(c *ui.Context, paneID uuid.UUID, p *pane) {
 func (a *app) screenWatchPanel(c *ui.Context, paneID uuid.UUID, p *pane) {
 	w := &p.screenWatch
 	w.defaults()
-	ui.Column(c).Width(340).Padding(14).Gap(11).Children(func() {
-		text(c, "Screen watch", 15, ink).FontWeight(650)
-		text(c, "Send short-lived screenshots from this computer to the conversation.", 12, muted)
+	ui.Column(c).Width(380).Padding(14).Gap(12).Children(func() {
+		pageTitle(c, "Watch screen")
+		text(c, "Shares a screenshot with this conversation every so often, so the agent can keep an eye on something for you.", 12, muted)
 		if !screenCaptureSupported() {
-			text(c, "Screen capture is unavailable on this platform.", 12, warning)
+			noticeLine(c, "Screen sharing isn't available on this system.")
 			return
 		}
 		if w.active {
-			now := time.Now()
-			text(c, screenWatchStatus(w, now), 12, ink)
-			text(c, fmt.Sprintf("%d captures · %d sent · %d unchanged", w.captures, w.sent, w.unchanged), 11, muted)
+			text(c, screenWatchStatus(w, time.Now()), 13, ink)
+			text(c, plural(w.captures, "screenshot", "screenshots")+" taken · "+fmt.Sprint(w.sent)+" sent", 12, muted)
 			if w.error != "" {
-				text(c, clean(w.error), 12, warning)
+				noticeLine(c, w.error)
 			}
 			ui.Row(c).Justify(ui.End).Children(func() {
 				if action(c, "Stop watching", false) {
-					a.stopScreenWatch(p, "Screen watch stopped")
+					a.stopScreenWatch(p, noticeWatchStopped)
 				}
 			})
 			return
 		}
-
-		watchChoice(c, "Interval", []watchDurationChoice{
-			{"30s", 30 * time.Second}, {"1m", time.Minute}, {"2m", 2 * time.Minute},
+		durationChoice(c, "interval", "Every", []watchDurationChoice{
+			{"30 sec", 30 * time.Second}, {"1 min", time.Minute}, {"2 min", 2 * time.Minute},
 		}, &w.interval)
-		watchChoice(c, "Stop after", []watchDurationChoice{
-			{"5m", 5 * time.Minute}, {"10m", 10 * time.Minute}, {"20m", 20 * time.Minute},
+		durationChoice(c, "duration", "Stop after", []watchDurationChoice{
+			{"5 min", 5 * time.Minute}, {"10 min", 10 * time.Minute}, {"20 min", 20 * time.Minute},
 		}, &w.duration)
-		watchResolutionChoice(c, &w.maxEdge)
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-			text(c, "Stop unchanged", 11, muted).Grow(1)
-			for _, count := range []int{2, 3, 5} {
-				button := ui.ButtonBase(c.Key(count)).Label(fmt.Sprintf("%d unchanged captures", count)).Padding(5, 8).Radius(5)
-				if w.idleLimit == count {
-					button.Background(selectedFill)
-				}
-				button.Children(func() { text(c, fmt.Sprint(count), 11, ink) })
-				if button.Clicked() {
-					w.idleLimit = count
-				}
-			}
-		})
-		text(c, "The first capture is immediate. Identical or visually unchanged frames are not sent.", 11, muted)
+		edges := []int{1280, 1600, 2000}
+		quality := max(0, slices.Index(edges, w.maxEdge))
+		if settingChoice(c, "quality", "Image quality", "", &quality, false, "Standard", "Balanced", "High") {
+			w.maxEdge = edges[quality]
+		}
+		limits := []int{2, 3, 5}
+		limit := max(0, slices.Index(limits, w.idleLimit))
+		if settingChoice(c, "idle", "Stop early if nothing changes", "After this many identical screenshots in a row.", &limit, false, "2", "3", "5") {
+			w.idleLimit = limits[limit]
+		}
+		text(c, "The first screenshot is taken right away. Screenshots that haven't changed aren't sent.", 12, muted)
 		if w.error != "" {
-			text(c, clean(w.error), 12, warning)
+			noticeLine(c, w.error)
 		}
 		ui.Row(c).Justify(ui.End).Children(func() {
 			if action(c, "Start watching", !p.connected) {
@@ -140,51 +135,28 @@ type watchDurationChoice struct {
 	value time.Duration
 }
 
-func watchChoice(c *ui.Context, label string, choices []watchDurationChoice, selected *time.Duration) {
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-		text(c, label, 11, muted).Grow(1)
-		for _, choice := range choices {
-			choice := choice
-			button := ui.ButtonBase(c.Key(choice.label)).Label(label+" "+choice.label).Padding(5, 8).Radius(5)
-			if *selected == choice.value {
-				button.Background(selectedFill)
-			}
-			button.Children(func() { text(c, choice.label, 11, ink) })
-			if button.Clicked() {
-				*selected = choice.value
-			}
+// durationChoice is a settings row choosing one of a few durations.
+func durationChoice(c *ui.Context, key, label string, choices []watchDurationChoice, selected *time.Duration) {
+	labels := make([]string, len(choices))
+	index := 0
+	for i, choice := range choices {
+		labels[i] = choice.label
+		if *selected == choice.value {
+			index = i
 		}
-	})
-}
-
-func watchResolutionChoice(c *ui.Context, selected *int) {
-	choices := []struct {
-		label string
-		edge  int
-	}{{"Standard", 1280}, {"Auto", 1600}, {"High", 2000}}
-	ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-		text(c, "Resolution", 11, muted).Grow(1)
-		for _, choice := range choices {
-			choice := choice
-			button := ui.ButtonBase(c.Key(choice.edge)).Label("Resolution "+choice.label).Padding(5, 8).Radius(5)
-			if *selected == choice.edge {
-				button.Background(selectedFill)
-			}
-			button.Children(func() { text(c, choice.label, 11, ink) })
-			if button.Clicked() {
-				*selected = choice.edge
-			}
-		}
-	})
+	}
+	if settingChoice(c, key, label, "", &index, false, labels...) {
+		*selected = choices[index].value
+	}
 }
 
 func screenWatchStatus(w *screenWatchState, now time.Time) string {
 	if w.starting {
-		return "Capturing the first screenshot…"
+		return "Taking the first screenshot…"
 	}
 	next := max(time.Duration(0), w.nextAt.Sub(now).Round(time.Second))
 	left := max(time.Duration(0), w.endsAt.Sub(now).Round(time.Second))
-	return fmt.Sprintf("Watching display · next in %s · stops in %s", next, left)
+	return fmt.Sprintf("Next screenshot in %s · stops in %s", next, left)
 }
 
 func (a *app) paneActivityView(c *ui.Context, p *pane) {
@@ -205,14 +177,11 @@ func (a *app) screenWatchView(c *ui.Context, p *pane) {
 	ui.Row(c.Key("screen-watch-banner")).FillWidth().MinHeight(36).Padding(5, 9).Gap(8).Radius(6).Background(panel).AlignItems(ui.Center).Children(func() {
 		ui.Icon(c, screenWatchIcon).Size(17, 17).TextColor(accent)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			text(c, "Screen watch", 12, ink).FontWeight(600)
+			text(c, "Watching screen", 12, ink).FontWeight(600)
 			text(c, screenWatchStatus(w, time.Now()), 11, muted).SingleLine()
 		})
-		if action(c, "Settings", false) {
-			w.open = true
-		}
 		if action(c, "Stop", false) {
-			a.stopScreenWatch(p, "Screen watch stopped")
+			a.stopScreenWatch(p, noticeWatchStopped)
 		}
 	})
 }
@@ -289,18 +258,18 @@ func (a *app) runScreenWatch(ctx context.Context, paneID uuid.UUID, p *pane, con
 	for {
 		now := time.Now()
 		if !now.Before(end) {
-			finish("Screen watch reached its time limit", "")
+			finish(noticeWatchTimeUp, "")
 			return
 		}
 		if !now.Before(next) {
 			raw, err := captureScreen(ctx)
 			if err != nil {
-				finish("", "Screen capture failed: "+err.Error())
+				finish("", "Couldn't take a screenshot: "+err.Error())
 				return
 			}
 			prepared, signature, err := prepareScreenWatchPNG(raw, settings.maxEdge, screenWatchMaxBytes)
 			if err != nil {
-				finish("", "Prepare screenshot: "+err.Error())
+				finish("", "Couldn't prepare the screenshot: "+err.Error())
 				return
 			}
 			captureNumber++
@@ -326,7 +295,7 @@ func (a *app) runScreenWatch(ctx context.Context, paneID uuid.UUID, p *pane, con
 			})
 			if !changed {
 				if unchanged >= settings.idleLimit {
-					finish("Screen watch stopped after no visual changes", "")
+					finish(noticeWatchIdle, "")
 					return
 				}
 				continue
@@ -338,7 +307,7 @@ func (a *app) runScreenWatch(ctx context.Context, paneID uuid.UUID, p *pane, con
 				RequestId: uuid.NewString(), Mode: "followup", Content: content, Images: &images,
 			})
 			if err != nil {
-				finish("", "Send screen watch frame: "+err.Error())
+				finish("", "Couldn't send the screenshot: "+err.Error())
 				return
 			}
 			a.update(func() {

@@ -162,7 +162,7 @@ func TestToolDiffTogglesSeparatelyFromToolOutput(t *testing.T) {
 	if p.expandedTools[msg.id] {
 		t.Fatal("tool output should start collapsed")
 	}
-	if err := driver.Click("Toggle file diff"); err != nil {
+	if err := driver.Click("Collapse file diff"); err != nil {
 		t.Fatal(err)
 	}
 	if p.expandedTools[msg.id] {
@@ -283,7 +283,7 @@ func TestDiffCopiesFilePathWithoutToggling(t *testing.T) {
 				toolDiff(c, tc.msg, tc.computed)
 			}, 600, 400)
 			driver.Frame()
-			if !driver.HasText("⌄") {
+			if _, open := driver.Find("Collapse file diff"); !open {
 				t.Fatalf("diff should start open: %v", driver.Texts())
 			}
 			if err := driver.Click("Copy file path"); err != nil {
@@ -292,13 +292,14 @@ func TestDiffCopiesFilePathWithoutToggling(t *testing.T) {
 			if got := driver.Clipboard(); got != tc.want {
 				t.Fatalf("clipboard = %q, want %q", got, tc.want)
 			}
-			if !driver.HasText("⌄") {
+			if _, open := driver.Find("Collapse file diff"); !open {
 				t.Fatal("copying path toggled diff")
 			}
-			if err := driver.Click("Toggle file diff"); err != nil {
+			if err := driver.Click("Collapse file diff"); err != nil {
 				t.Fatal(err)
 			}
-			if !driver.HasText("›") {
+			driver.Frame()
+			if _, closed := driver.Find("Expand file diff"); !closed {
 				t.Fatal("diff did not close")
 			}
 		})
@@ -315,7 +316,7 @@ func TestDiffHeaderTruncatesLongPathBeforeControls(t *testing.T) {
 				toolDiff(c, message{label: "bash"}, diff)
 			}, width, 300)
 			driver.Frame()
-			labels := []string{path, "Copy file path", "Computed", "+1", "−1"}
+			labels := []string{path, "Copy file path", "Reconstructed", "+1", "−1"}
 			var right float32
 			for _, label := range labels {
 				bounds, ok := driver.Find(label)

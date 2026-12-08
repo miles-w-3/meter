@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -64,30 +63,27 @@ func queuedMessages(c *ui.Context, a *app, p *pane, conversation string) {
 			if queued.Background != nil {
 				background := queued.Background
 				ui.Column(c.Key("background:"+queued.Id)).FillWidth().MinWidth(0).Padding(7, 10).Radius(8).Background(panel).Children(func() {
-					label := "Background event"
+					label := "Background update"
 					if background.Mode != nil && *background.Mode == "monitor" {
-						label = "Monitor event"
+						label = "Monitor update"
 					}
 					if background.Notice == "exit" {
-						label = "Background job ended"
+						label = "Background task finished"
 					}
 					if background.Label != "" {
 						label += " · " + clean(background.Label)
 					}
 					if len(group.items) > 1 {
-						label += fmt.Sprintf(" · %d batches", len(group.items))
+						label += " · " + plural(len(group.items), "update", "updates")
 					}
 					ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
 						button := ui.ButtonBase(c.Key("expand")).Label("Toggle " + label).Grow(1).MinWidth(0).MinHeight(24).AlignItems(ui.Center).Radius(5)
 						if button.Hovered() {
 							button.Background(highlight)
 						}
-						button.Children(func() {
-							glyph := "›"
-							if p.queueExpanded[queued.Id] {
-								glyph = "⌄"
-							}
-							text(c, glyph+"  "+label, 11, muted).Grow(1).MinWidth(0).SingleLine()
+						button.Gap(6).Children(func() {
+							ui.Icon(c, disclosureIcon(p.queueExpanded[queued.Id])).Size(14, 14).Shrink(0).TextColor(muted)
+							text(c, label, 11, muted).Grow(1).MinWidth(0).SingleLine()
 						})
 						if button.Clicked() {
 							if p.queueExpanded == nil {
@@ -96,8 +92,8 @@ func queuedMessages(c *ui.Context, a *app, p *pane, conversation string) {
 							p.queueExpanded[queued.Id] = !p.queueExpanded[queued.Id]
 						}
 						if background.Mode != nil && *background.Mode == "monitor" {
-							remove := ui.ButtonBase(c).Label("Delete queued monitor messages").Tooltip("Delete queued messages from this monitor").Size(26, 26).Shrink(0).Radius(5).Background(highlight).Center().Disabled(!p.connected || p.queuePending != "")
-							remove.Children(func() { text(c, "×", 16, ink) })
+							remove := ui.ButtonBase(c).Label("Discard queued monitor updates").Tooltip("Discard queued updates from this monitor").Size(26, 26).Shrink(0).Radius(5).Background(highlight).Center().Disabled(!p.connected || p.queuePending != "")
+							remove.Children(func() { ui.Icon(c, discardIcon).Size(14, 14).TextColor(ink) })
 							if remove.Clicked() {
 								a.deleteQueuedMonitor(p, conversation, queued)
 							}
@@ -109,7 +105,7 @@ func queuedMessages(c *ui.Context, a *app, p *pane, conversation string) {
 							text(c, clean(queuedBackgroundText(item)), 12, ink).FillWidth().Padding(4, 0, 0, 14)
 						}
 						if len(group.items) > limit {
-							text(c, fmt.Sprintf("%d additional batches", len(group.items)-limit), 11, muted).Padding(4, 0, 0, 14)
+							text(c, plural(len(group.items)-limit, "more update", "more updates"), 11, muted).Padding(4, 0, 0, 14)
 						}
 					} else {
 						preview := strings.Split(clean(queuedBackgroundText(group.items[len(group.items)-1])), "\n")[0]
@@ -129,17 +125,17 @@ func queuedMessages(c *ui.Context, a *app, p *pane, conversation string) {
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					label := "Queued"
 					if queued.Mode == "steer" {
-						label = "Steering"
+						label = "Steering the current reply"
 					}
 					text(c, label, 11, muted)
 					content := queued.Text
 					if queued.Images > 0 {
-						content += fmt.Sprintf("  ·  %d image(s)", queued.Images)
+						content += "  ·  " + plural(queued.Images, "image", "images")
 					}
 					text(c, clean(content), 13, ink).FillWidth()
 				})
 				if queued.Mode == "followUp" {
-					button := ui.ButtonBase(c).Label("Steer queued message").Tooltip("Steer the active run").Padding(5, 9).Shrink(0).Radius(6).Background(highlight).Disabled(!p.connected || p.state.Current.Status != "running" || p.queuePending != "")
+					button := ui.ButtonBase(c).Label("Steer queued message").Tooltip("Send now to steer the current reply").Padding(5, 9).Shrink(0).Radius(6).Background(highlight).Disabled(!p.connected || p.state.Current.Status != "running" || p.queuePending != "")
 					button.Children(func() { text(c, "Steer", 12, ink) })
 					if button.Clicked() {
 						go func() {
@@ -152,16 +148,41 @@ func queuedMessages(c *ui.Context, a *app, p *pane, conversation string) {
 						}()
 					}
 				}
-				label, tooltip, symbol := "Return queued message to draft", "Return to draft", "↓"
+				label := "Move back to the message box"
 				if hasLater {
-					label, tooltip, symbol = "Return queued message and clear later messages", "Return to draft and clear newer queue", "⇊"
+					label = "Move back to the message box and discard later queued messages"
 				}
-				button := ui.ButtonBase(c).Label(label).Tooltip(tooltip).Size(28, 28).Shrink(0).Radius(6).Background(highlight).Center().Disabled(!p.connected || p.queuePending != "")
-				button.Children(func() { text(c, symbol, 17, ink) })
+				button := ui.ButtonBase(c).Label(label).Tooltip(label).Size(28, 28).Shrink(0).Radius(6).Background(highlight).Center().Disabled(!p.connected || p.queuePending != "")
+				button.Children(func() { ui.Icon(c, returnIcon).Size(15, 15).TextColor(ink) })
 				if button.Clicked() {
-					a.recallQueued(p, conversation, queued, hasLater)
+					if hasLater {
+						p.queueConfirm = queued.Id
+					} else {
+						a.recallQueued(p, conversation, queued, false)
+					}
 				}
 			})
+			if p.queueConfirm == queued.Id {
+				open := true
+				ui.Modal(c.Key("queue-confirm"), &open, func() {
+					ui.Column(c).Width(360).Gap(12).Children(func() {
+						pageTitle(c, "Discard later messages?")
+						text(c, "This message goes back to the message box, and the messages queued after it are removed.", 13, muted)
+						ui.Row(c).Gap(6).Justify(ui.End).Children(func() {
+							if action(c, "Cancel", false) {
+								open = false
+							}
+							if action(c, "Move back and discard", !p.connected || p.queuePending != "") {
+								open = false
+								a.recallQueued(p, conversation, queued, true)
+							}
+						})
+					})
+				})
+				if !open {
+					p.queueConfirm = ""
+				}
+			}
 		}
 	})
 }
@@ -193,7 +214,7 @@ func (a *app) recallQueued(p *pane, conversation string, queued protocol.QueuedM
 		return
 	}
 	if !clearDraft && queued.Images+len(p.images) > 4 {
-		p.notice = "Remove an image before returning this message to the draft."
+		p.notice = "Remove an image from your draft first. A message can have up to four."
 		return
 	}
 	p.queuePending = queued.Id

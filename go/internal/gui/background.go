@@ -27,7 +27,7 @@ func (a *app) watchBackground(ctx context.Context, paneID uuid.UUID, p *pane, co
 				return
 			}
 			if err != nil {
-				p.backgroundError = "Background jobs unavailable"
+				p.backgroundError = "Couldn't load background tasks"
 				return
 			}
 			p.backgroundError = ""
@@ -53,6 +53,20 @@ func backgroundDuration(start int64, end *int64) string {
 	return fmt.Sprintf("%dm %02ds", int(d.Minutes()), int(d.Seconds())%60)
 }
 
+// backgroundStatusLabel is a job status as a word: "exited" is "Finished".
+func backgroundStatusLabel(status string) string {
+	switch status {
+	case "running":
+		return "Running"
+	case "exited":
+		return "Finished"
+	case "":
+		return "Unknown"
+	}
+	status = strings.ReplaceAll(status, "_", " ")
+	return strings.ToUpper(status[:1]) + status[1:]
+}
+
 func lastBackgroundLine(output string) string {
 	lines := strings.Split(strings.TrimSpace(clean(output)), "\n")
 	if len(lines) == 0 || strings.TrimSpace(lines[len(lines)-1]) == "" {
@@ -72,17 +86,13 @@ func (a *app) backgroundView(c *ui.Context, p *pane) {
 		}
 	}
 	ui.Column(c.Key("background-jobs")).FillWidth().MinWidth(0).Padding(4).Radius(6).Background(panel).Children(func() {
-		button := ui.ButtonBase(c.Key("background-toggle")).Label("Toggle background jobs").FillWidth().MinHeight(32).Padding(4, 6).Radius(5).AlignItems(ui.Center)
+		button := ui.ButtonBase(c.Key("background-toggle")).Label("Show or hide background tasks").FillWidth().MinHeight(32).Padding(4, 6).Radius(5).AlignItems(ui.Center)
 		if button.Hovered() {
 			button.Background(highlight)
 		}
 		button.Children(func() {
-			glyph := "›"
-			if p.backgroundExpanded {
-				glyph = "⌄"
-			}
-			text(c, glyph, 14, muted).Width(17)
-			text(c, "Background", 12, ink)
+			ui.Icon(c, disclosureIcon(p.backgroundExpanded)).Size(14, 14).Shrink(0).TextColor(muted).Margin(0, 3, 0, 0)
+			text(c, "Background tasks", 12, ink)
 			ui.Box(c).Grow(1)
 			if p.backgroundError != "" {
 				text(c, p.backgroundError, 11, warning)
@@ -104,11 +114,7 @@ func (a *app) backgroundView(c *ui.Context, p *pane) {
 								row.Background(highlight)
 							}
 							row.Children(func() {
-								glyph := "›"
-								if p.backgroundDetail == job.ID {
-									glyph = "⌄"
-								}
-								text(c, glyph, 14, muted).Width(17)
+								ui.Icon(c, disclosureIcon(p.backgroundDetail == job.ID)).Size(14, 14).Shrink(0).TextColor(muted).Margin(0, 3, 0, 0)
 								color := accent
 								if job.Status != "running" {
 									color = muted
@@ -116,13 +122,13 @@ func (a *app) backgroundView(c *ui.Context, p *pane) {
 								text(c, "●", 10, color).Margin(0, 7, 0, 0)
 								text(c, clean(job.Label), 12, ink).MinWidth(0).SingleLine()
 								ui.Box(c).Grow(1)
-								status := job.Status + " · elapsed " + backgroundDuration(job.StartedAt, job.EndedAt)
+								status := backgroundStatusLabel(job.Status) + " · " + backgroundDuration(job.StartedAt, job.EndedAt)
 								if job.DeadlineAt != nil && job.Status == "running" {
 									now := time.Now().UnixMilli()
 									status += " · " + backgroundDuration(now, job.DeadlineAt) + " left"
 								}
 								if job.ExitCode != nil && job.Status == "exited" {
-									status += fmt.Sprintf(" · exit %d", *job.ExitCode)
+									status += fmt.Sprintf(" · code %d", *job.ExitCode)
 								}
 								text(c, status, 11, muted).MinWidth(0).SingleLine()
 							})
@@ -135,7 +141,7 @@ func (a *app) backgroundView(c *ui.Context, p *pane) {
 							}
 							if job.Status == "running" {
 								stopping := p.backgroundStopping[job.ID]
-								stop := ui.ButtonBase(c.Key("stop")).Label("Stop "+job.Label).Tooltip("Stop job").Size(30, 30).Radius(5).Center().Disabled(stopping)
+								stop := ui.ButtonBase(c.Key("stop")).Label("Stop "+job.Label).Tooltip("Stop task").Size(30, 30).Radius(5).Center().Disabled(stopping)
 								color := muted
 								if stop.Hovered() {
 									stop.Background(highlight)
@@ -153,7 +159,7 @@ func (a *app) backgroundView(c *ui.Context, p *pane) {
 										a.update(func() {
 											delete(p.backgroundStopping, job.ID)
 											if err != nil {
-												p.notice = "Stop background job: " + err.Error()
+												p.notice = "Couldn't stop the task: " + err.Error()
 											}
 										})
 									}()
@@ -161,7 +167,7 @@ func (a *app) backgroundView(c *ui.Context, p *pane) {
 							}
 						})
 						ui.Column(c).FillWidth().Padding(0, 24, 3, 31).Gap(3).Children(func() {
-							kind := "Job"
+							kind := "Task"
 							if job.Mode == "monitor" {
 								kind = "Monitor"
 							}
@@ -173,7 +179,7 @@ func (a *app) backgroundView(c *ui.Context, p *pane) {
 								if job.Mode == "monitor" {
 									label += fmt.Sprintf(" · %d events", job.Events)
 									if job.DroppedEvents > 0 {
-										label += fmt.Sprintf(" · %d dropped", job.DroppedEvents)
+										label += fmt.Sprintf(" · %d skipped", job.DroppedEvents)
 									}
 								}
 								text(c, label, 11, ink).Padding(5, 0, 2)
@@ -184,7 +190,7 @@ func (a *app) backgroundView(c *ui.Context, p *pane) {
 								for _, line := range lines {
 									text(c, line, 11, muted).Font(monoFont).SingleLine()
 								}
-								text(c, "Working directory · "+clean(job.Cwd), 11, muted).Padding(7, 0, 0)
+								text(c, "Folder: "+clean(job.Cwd), 11, muted).Padding(7, 0, 0)
 							}
 						})
 					})

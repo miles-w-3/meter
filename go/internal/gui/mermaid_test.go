@@ -97,7 +97,7 @@ func TestMermaidStreamingAndFailureFallback(t *testing.T) {
 	}
 	driver = ui.NewTester(func(c *ui.Context) { app.prose(c, markdown, false) }, 900, 600)
 	driver.Frame()
-	if !driver.HasText("Diagram unavailable: renderer unavailable") {
+	if !driver.HasText("Couldn't draw this diagram: preview unavailable") {
 		t.Fatalf("missing error fallback: %v", driver.Texts())
 	}
 	if !strings.Contains(strings.Join(driver.Texts(), " "), "flowchart") {

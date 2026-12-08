@@ -60,13 +60,13 @@ func TestSpeechButtonDoesNotOverlapClose(t *testing.T) {
 	driver := ui.NewTester(func(c *ui.Context) { a.paneHeader(c, &tab, first, "Some pane") }, 320, 60)
 	driver.Frame()
 	driver.Advance(time.Second)
-	speaker, ok := driver.Find("Enable speech for pane")
+	speaker, ok := driver.Find("Read this conversation aloud")
 	if !ok {
 		t.Fatal("speaker not found")
 	}
 	driver.Move(speaker.X+speaker.W/2, speaker.Y+speaker.H/2)
 	driver.Frame()
-	speaker, ok = driver.Find("Enable speech for pane")
+	speaker, ok = driver.Find("Read this conversation aloud")
 	closeButton, found := driver.Find("Close pane")
 	if !ok || !found {
 		t.Fatalf("controls missing: speaker=%v close=%v", ok, found)

@@ -90,13 +90,13 @@ func TestGroupBackgroundQueuePreservesOrderAndUserControls(t *testing.T) {
 	p.state.Current = protocol.ConversationView{Status: "running", Queued: &items}
 	driver := ui.NewTester(func(c *ui.Context) { queuedMessages(c, &app{}, p, "1") }, 600, 500)
 	driver.Frame()
-	if _, found := driver.Find("Toggle Monitor event · CI · 2 batches"); !found {
+	if _, found := driver.Find("Toggle Monitor update · CI · 2 updates"); !found {
 		t.Fatal("grouped monitor row missing")
 	}
 	if _, found := driver.Find("Steer queued message"); !found {
 		t.Fatal("user follow-up controls missing")
 	}
-	if _, found := driver.Find("Delete queued monitor messages"); !found {
+	if _, found := driver.Find("Discard queued monitor updates"); !found {
 		t.Fatal("monitor delete control missing")
 	}
 	// The event-only view must not expose controls for editing user messages.
@@ -106,7 +106,7 @@ func TestGroupBackgroundQueuePreservesOrderAndUserControls(t *testing.T) {
 	if _, found := driver.Find("Steer queued message"); found {
 		t.Fatal("monitor exposed steer control")
 	}
-	if _, found := driver.Find("Return queued message to draft"); found {
+	if _, found := driver.Find("Move back to the message box"); found {
 		t.Fatal("monitor exposed recall control")
 	}
 }

@@ -340,15 +340,15 @@ func (a *app) thinkingBlock(c *ui.Context, p *pane, body string, streaming, expa
 		} else {
 			ui.Box(c).Grow(1)
 		}
-		label, symbol := "Expand thinking", "+"
+		label := "Expand thinking"
 		if expanded {
-			label, symbol = "Collapse thinking", "−"
+			label = "Collapse thinking"
 		}
 		button := ui.ButtonBase(c).Label(label).Tooltip(label).Size(22, 22).Shrink(0).Radius(5).Center()
 		if button.Hovered() {
 			button.Background(highlight)
 		}
-		button.Children(func() { text(c, symbol, 15, faint) })
+		button.Children(func() { ui.Icon(c, disclosureIcon(expanded)).Size(14, 14).TextColor(faint) })
 		if button.Clicked() {
 			toggle()
 		}
@@ -580,16 +580,16 @@ func toolDiff(c *ui.Context, msg message, computed *fileDiff) {
 			path = computed.path
 		}
 		ui.Row(c).FillWidth().MinWidth(0).MinHeight(26).AlignItems(ui.Center).Children(func() {
-			toggle := ui.ButtonBase(c).Label("Toggle file diff").MinWidth(0).Shrink(1).MinHeight(26).AlignItems(ui.Center).Radius(6).Padding(0, 4)
+			label := "Expand file diff"
+			if state.open {
+				label = "Collapse file diff"
+			}
+			toggle := ui.ButtonBase(c).Label(label).MinWidth(0).Shrink(1).MinHeight(26).AlignItems(ui.Center).Radius(6).Padding(0, 4)
 			if toggle.Hovered() {
 				toggle.Background(sidebar)
 			}
 			toggle.Children(func() {
-				glyph := "›"
-				if state.open {
-					glyph = "⌄"
-				}
-				text(c, glyph, 13, muted).Shrink(0).Margin(0, 6, 0, 0)
+				ui.Icon(c, disclosureIcon(state.open)).Size(14, 14).Shrink(0).TextColor(muted).Margin(0, 6, 0, 0)
 				text(c, path, 11, ink).Font(monoFont).MinWidth(0).Shrink(1).SingleLine().Tooltip(path)
 			})
 			if toggle.Clicked() {
@@ -601,12 +601,14 @@ func toolDiff(c *ui.Context, msg message, computed *fileDiff) {
 			ui.Box(c).Grow(1)
 			ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(func() {
 				if computed != nil && computed.computed {
-					text(c, "Computed", 11, faint).SingleLine().Shrink(0).Margin(0, 6, 0, 0)
-					tip := "This diff is computed from best-effort snapshots around bash calls"
+					tip := "Reconstructed from snapshots of the file before and after a shell command, so it may miss some changes."
 					if msg.label == "write" {
-						tip = "This diff is computed from file contents observed before the write and the content supplied to the tool."
+						tip = "Reconstructed from the file before it was written and the new contents."
 					}
-					text(c, "ⓘ", 12, muted).SingleLine().Shrink(0).Tooltip(tip).Margin(0, 6, 0, 0)
+					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Margin(0, 6, 0, 0).Tooltip(tip).Children(func() {
+						text(c, "Reconstructed", 11, faint).SingleLine()
+						ui.Icon(c, infoIcon).Size(12, 12).TextColor(muted)
+					})
 				}
 				added, removed := state.diff.Stats()
 				text(c, fmt.Sprintf("+%d", added), 11, theme.Success).Font(monoFont).SingleLine().Shrink(0).Margin(0, 6, 0, 0)

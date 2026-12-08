@@ -16,14 +16,16 @@ import (
 // treePreview is deliberately read-only: moving a pane to a historical
 // position needs branch-aware, retry-safe submission and is not implemented yet.
 type treePreview struct {
-	pane      uuid.UUID
-	loading   bool
-	err       string
-	notice    string
-	query     string
-	selected  string
-	collapsed map[string]bool
-	rows      []treePreviewRow
+	pane            uuid.UUID
+	loading         bool
+	err             string
+	notice          string
+	query           string
+	selected        string
+	revealSelection bool
+	scroll          ui.ScrollState
+	collapsed       map[string]bool
+	rows            []treePreviewRow
 }
 
 type treePreviewRow struct {
@@ -105,6 +107,7 @@ func (a *app) openTree(id uuid.UUID, p *pane) {
 					break
 				}
 			}
+			preview.revealSelection = preview.selected != ""
 		})
 	}()
 }
@@ -176,7 +179,7 @@ func (a *app) beginFork(tabID uuid.UUID, node protocol.LayoutNode, p *pane) {
 		}
 		pending.Images = &images
 	}
-	p.notice = "Saving branch request…"
+	p.notice = "Creating branch…"
 	a.saveThen(func(layout *protocol.Layout) {
 		tab := &layout.Tabs[tabIndex(layout, tabID)]
 		tab.Nodes[nodeIndex(tab, node.Id)].PendingFork = &pending
@@ -199,7 +202,7 @@ func (a *app) resumeFork(tabID uuid.UUID, node protocol.LayoutNode, p *pane) {
 			}
 			p.forkInFlight = false
 			if err != nil {
-				p.notice = "Branch send not confirmed: " + err.Error()
+				p.notice = "Couldn't confirm the branch was created: " + err.Error()
 				return
 			}
 			p.forkReceipt = &receipt
@@ -264,13 +267,13 @@ func loadTreePreview(ctx context.Context, api treeHistoryClient, conversation st
 			}
 			entries = append(page.Entries, entries...)
 			if len(entries) > 10000 {
-				return nil, fmt.Errorf("conversation is too large for the tree preview")
+				return nil, fmt.Errorf("this conversation is too long to show its history")
 			}
 			if page.Before == nil {
 				break
 			}
 			if cursors[*page.Before] {
-				return nil, fmt.Errorf("history cursor did not advance")
+				return nil, fmt.Errorf("couldn't load more of the history")
 			}
 			cursors[*page.Before] = true
 			before = page.Before
@@ -461,7 +464,7 @@ func treeGutter(c *ui.Context, row treePreviewRow, preview *treePreview) {
 		collapsed := preview.collapsed[forkID] && strings.TrimSpace(preview.query) == ""
 		gutter.Children(func() {
 			button := ui.ButtonBase(c.Key(forkID)).Absolute().Left(float32(depth)*step+2).Top(8).Size(16, 16).
-				Radius(4).Background(contentSurface).Center().Label("Toggle branches " + forkID).Tooltip("Expand or collapse branches")
+				Radius(4).Background(contentSurface).Center().Label("Toggle branches " + forkID).Tooltip("Show or hide branches")
 			button.Children(func() {
 				icon := treeExpandedIcon
 				if collapsed {
@@ -479,7 +482,7 @@ func treeGutter(c *ui.Context, row treePreviewRow, preview *treePreview) {
 func (a *app) treeNavigate(preview *treePreview, newTab bool) {
 	p := a.panes[preview.pane]
 	if p == nil || !p.connected || p.submission.Pending() || p.queuePending != "" || a.busy() {
-		preview.notice = "Wait for the current submission to finish before navigating."
+		preview.notice = "Wait for your message to finish sending first."
 		return
 	}
 	var selected treePreviewRow
@@ -496,11 +499,11 @@ func (a *app) treeNavigate(preview *treePreview, newTab bool) {
 	at := selected.entryID
 	if selected.kind == "user" && !resumeCurrent {
 		if selected.entryParent == "" {
-			preview.notice = "Cannot navigate before the first entry."
+			preview.notice = "That's the start of the conversation."
 			return
 		}
 		if !newTab && (strings.TrimSpace(p.draft) != "" || len(p.images) > 0) {
-			preview.notice = "Keep or clear the existing draft before editing this message."
+			preview.notice = "Send or clear your current draft before editing this message."
 			return
 		}
 		at = selected.entryParent
@@ -513,12 +516,12 @@ func (a *app) treeNavigate(preview *treePreview, newTab bool) {
 		}
 	}
 	if sourceTab == nil || (newTab && (sourceTab.ProjectId == nil || len(a.layout.Tabs) >= 24)) {
-		preview.notice = "Cannot create a tab here."
+		preview.notice = "No room for another tab."
 		return
 	}
 	current := sourceTab.Nodes[nodeIndex(sourceTab, preview.pane)]
 	if current.PendingFork != nil {
-		preview.notice = "Resolve the pending branch send before navigating."
+		preview.notice = "Finish or retry the branch you started first."
 		return
 	}
 	tabID, paneID, source := sourceTab.Id, preview.pane, p.conversation
@@ -543,7 +546,7 @@ func (a *app) treeNavigate(preview *treePreview, newTab bool) {
 			return
 		}
 		if message != nil && !newTab && (p.draft != "" || len(p.images) != 0) {
-			preview.notice = "Keep or clear the existing draft before editing this message."
+			preview.notice = "Send or clear your current draft before editing this message."
 			return
 		}
 		position := protocol.TreePosition{ConversationId: selected.conversation, EntryId: at}
@@ -574,7 +577,7 @@ func (a *app) treeNavigate(preview *treePreview, newTab bool) {
 		return
 	}
 	if a.api == nil || a.ctx == nil || a.update == nil {
-		preview.notice = "Message is unavailable."
+		preview.notice = "This message can't be loaded."
 		return
 	}
 	preview.loading = true
@@ -612,53 +615,56 @@ func (a *app) treePane(c *ui.Context, preview *treePreview) {
 		}
 		if len(selectable) > 0 && c.Shortcut(0, ui.KeyDown) {
 			preview.selected = selectable[min(index+1, len(selectable)-1)]
+			preview.revealSelection = true
 		} else if len(selectable) > 0 && c.Shortcut(0, ui.KeyUp) {
 			preview.selected = selectable[max(index-1, 0)]
+			preview.revealSelection = true
+		} else if preview.selected != "" && c.Shortcut(ui.Cmd, ui.KeyEnter) {
+			a.treeNavigate(preview, true)
 		} else if preview.selected != "" && c.Shortcut(0, ui.KeyEnter) {
 			a.treeNavigate(preview, false)
 		}
 	}
 	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Children(func() {
-		ui.Row(c).FillWidth().Padding(16, 16, 12).Gap(10).AlignItems(ui.Center).Children(func() {
-			text(c, "◈", 19, accent)
+		ui.Row(c).FillWidth().Padding(16, 12, 12, 16).Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Icon(c, historyIcon).Size(18, 18).Shrink(0).TextColor(accent)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				text(c, "Conversation tree", 16, ink).FontWeight(650)
-				text(c, "Select a point", 12, muted).SingleLine()
+				pageTitle(c, "Conversation history")
+				text(c, "Go back to an earlier message, or branch from it. Double-click to open.", 12, muted)
 			})
-			if action(c, "Close tree", false) {
+			if iconButton(c, closeIcon, "Close history", false).Clicked() {
 				a.tree = nil
 			}
 		})
 		ui.Box(c).FillWidth().Height(1).Background(theme.Border)
 		if preview.loading {
-			ui.Column(c).Grow(1).Center().Gap(8).Children(func() {
-				text(c, "◌", 24, accent)
+			ui.Column(c).Grow(1).Center().Children(func() {
 				text(c, "Loading conversation history…", 13, muted)
 			})
 			return
 		}
 		if preview.err != "" {
 			ui.Column(c).Grow(1).Padding(16).Gap(8).Children(func() {
-				text(c, "Could not load the tree", 14, warning).FontWeight(600)
-				text(c, clean(preview.err), 13, muted)
+				text(c, "Couldn't load the conversation history", 14, ink).FontWeight(600)
+				noticeLine(c, preview.err)
 			})
 			return
 		}
 		ui.Column(c).FillWidth().Padding(12, 16, 8).Gap(6).Children(func() {
-			ui.TextInput(c, &preview.query).Label("Search tree").Placeholder("Filter messages…").FillWidth()
+			ui.TextInput(c, &preview.query).Label("Search history").Placeholder("Filter messages…").FillWidth()
 			ui.Row(c).Gap(8).Children(func() {
-				if action(c, "Jump to selection", preview.selected == "" || a.busy()) {
+				if action(c, "Go to message", preview.selected == "" || a.busy()) {
 					a.treeNavigate(preview, false)
 				}
-				if action(c, "Jump in new tab", preview.selected == "" || a.busy()) {
+				if action(c, "Open in new tab", preview.selected == "" || a.busy()) {
 					a.treeNavigate(preview, true)
 				}
 			})
 			if preview.notice != "" {
-				text(c, clean(preview.notice), 12, warning)
+				noticeLine(c, preview.notice)
 			}
 		})
-		ui.Scroll(c).Grow(1).MinHeight(0).MinWidth(0).Children(func() {
+		ui.Scroll(c).Grow(1).MinHeight(0).MinWidth(0).TrackScroll(&preview.scroll).Children(func() {
 			ui.Column(c).FillWidth().Padding(4, 12, 18).Children(func() {
 				for _, row := range visibleTreeRows(preview) {
 					if row.fork && preview.collapsed["fork:"+strings.TrimPrefix(row.id, "entry:")] && strings.TrimSpace(preview.query) == "" {
@@ -673,6 +679,10 @@ func (a *app) treePane(c *ui.Context, preview *treePreview) {
 					line := ui.Row(c.Key(row.id)).FillWidth().Height(32).Gap(7).AlignItems(ui.Center).Radius(6)
 					if row.id == preview.selected {
 						line.Background(selectedFill)
+						if preview.revealSelection {
+							line.ScrollIntoView()
+							preview.revealSelection = false
+						}
 					}
 					line.Children(func() {
 						treeGutter(c, row, preview)
@@ -686,12 +696,16 @@ func (a *app) treePane(c *ui.Context, preview *treePreview) {
 								text(c, marker, 10, color)
 								text(c, row.label, 13, ink).SingleLine().Grow(1).MinWidth(0)
 								if row.current {
-									text(c, "CURRENT", 10, accent).Font(monoFont).Padding(0, 8, 0, 0)
+									text(c, "Current", 11, accent).Padding(0, 8, 0, 0)
 								}
 							})
 						})
 						if button.Clicked() {
 							preview.selected, preview.notice = row.id, ""
+						}
+						if button.DoubleClicked() && !a.busy() {
+							preview.selected, preview.notice = row.id, ""
+							a.treeNavigate(preview, false)
 						}
 					})
 				}

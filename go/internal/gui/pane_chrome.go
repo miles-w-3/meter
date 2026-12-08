@@ -17,13 +17,6 @@ func (a *app) paneHeader(c *ui.Context, tab *protocol.LayoutTab, node protocol.L
 		header := func() {
 			row := ui.Row(c).FillWidth().Height(28).AlignItems(ui.Center)
 			row.Children(func() {
-				index := 1
-				for i, pane := range panes {
-					if pane.Id == node.Id {
-						index = i + 1
-						break
-					}
-				}
 				handle := ui.Row(c.Key("handle")).Grow(1).MinWidth(0).AlignItems(ui.Center)
 				if !a.busy() && (len(panes) > 1 || a.canMovePaneToAnotherTab(tab, node)) {
 					handle.Label("Drag " + title).Cursor(ui.CursorGrab).Drag(layoutDrag{tab: tab.Id, pane: node.Id})
@@ -32,21 +25,16 @@ func (a *app) paneHeader(c *ui.Context, tab *protocol.LayoutTab, node protocol.L
 				if a.selectedPane != node.Id {
 					titleColor = muted
 				}
-				handle.Children(func() {
-					if len(panes) > 1 {
-						text(c, fmt.Sprintf("#%d", index), 11, muted).Font(monoFont).Width(paneTextInset).Shrink(0).Padding(0, 0, 0, 3)
-					} else {
-						handle.Padding(0, 0, 0, paneTextInset)
-					}
+				handle.Padding(0, 0, 0, paneTextInset).Children(func() {
 					text(c, title, 13, titleColor).Grow(1).MinWidth(0).SingleLine().Tooltip(title)
 				})
 				if node.ConversationId != nil {
+					p := a.panes[node.Id]
 					if a.speechEnabled {
-						p := a.panes[node.Id]
 						active := a.speech != nil && a.speech.pane == node.Id
-						label := "Enable speech for pane"
+						label := "Read this conversation aloud"
 						if active {
-							label = "Disable speech for pane"
+							label = "Stop reading aloud"
 						}
 						button := iconButton(c, speakerIcon, label, p == nil || !p.connected || !audio.Available).Role(ui.RoleToggleButton).Checked(active).Margin(0, 8, 0, 0)
 						if active {
@@ -56,24 +44,22 @@ func (a *app) paneHeader(c *ui.Context, tab *protocol.LayoutTab, node protocol.L
 							a.toggleSpeech(node.Id, p)
 						}
 					}
-					if node.TreePosition == nil {
-						if p := a.panes[node.Id]; p != nil {
+					if p != nil {
+						if node.TreePosition == nil {
 							a.screenWatchButton(c, node.Id, p)
 						}
-					}
-					label := "Hide thinking traces"
-					if a.hideThinking {
-						label = "Show thinking traces"
-					}
-					button := iconButton(c, bulbIcon, label, a.toolsPending).Margin(0, 8, 0, 0)
-					if !a.hideThinking {
-						button.Background(panel)
-					}
-					if button.Clicked() {
-						a.hideThinking = !a.hideThinking
-						show := !a.hideThinking
-						if a.api != nil {
-							a.updateTools(protocol.ToolSettingsChange{ShowThinking: &show})
+						open := a.tree != nil && a.tree.pane == node.Id
+						history := iconButton(c, historyIcon, "Conversation history", !open && (a.busy() || !p.connected)).
+							Role(ui.RoleToggleButton).Checked(open).Tooltip("Conversation history · go back or branch from an earlier message (Esc Esc)").Margin(0, 8, 0, 0)
+						if open {
+							history.Background(panel)
+						}
+						if history.Clicked() {
+							if open {
+								a.tree = nil
+							} else {
+								a.openTree(node.Id, p)
+							}
 						}
 					}
 				}
@@ -108,7 +94,7 @@ func (a *app) requestClosePane(tab, node uuid.UUID) {
 		if j := nodeIndex(&a.layout.Tabs[i], node); j >= 0 {
 			item := a.layout.Tabs[i].Nodes[j]
 			if item.PendingFork != nil {
-				a.notice = "Resolve the pending branch send before closing this pane."
+				a.notice = "Finish or retry the branch you started before closing this pane."
 				return
 			}
 		}
@@ -130,7 +116,7 @@ func (a *app) closePane(tab, node uuid.UUID) {
 func (a *app) paneStatusLine(c *ui.Context, tab *protocol.LayoutTab, node protocol.LayoutNode, cwd string, locked bool, p *pane) {
 	paneContent(c, func() {
 		ui.Row(c).Height(26).FillWidth().MinWidth(0).Clip().Padding(0, paneGutter, 0, paneTextInset).Gap(16).AlignItems(ui.Center).Children(func() {
-			button := ui.ButtonBase(c).Label("Change directory").Tooltip(cwd).Grow(1).Shrink(1).MinWidth(0).Clip().Padding(2, 0).Radius(controlRadius).Disabled(a.busy() || locked)
+			button := ui.ButtonBase(c).Label("Change folder").Tooltip(cwd).Grow(1).Shrink(1).MinWidth(0).Clip().Padding(2, 0).Radius(controlRadius).Disabled(a.busy() || locked)
 			if button.Hovered() && !a.busy() && !locked {
 				button.Background(panel)
 			}
@@ -146,10 +132,13 @@ func (a *app) paneStatusLine(c *ui.Context, tab *protocol.LayoutTab, node protoc
 				known := usage != nil && usage.Window > 0
 				running := p.connected && p.state.Current.Status == protocol.Running
 				if known || running {
-					pct, tooltip := 0.0, "Context: not reported yet"
+					pct, tooltip := 0.0, "Context: not available yet"
 					if known {
 						pct = palette.Percent(usage.Tokens, usage.Window)
 						tooltip = fmt.Sprintf("Context: %s/%s (%s)", formatCount(usage.Tokens), formatCount(usage.Window), palette.PercentLabel(pct))
+					}
+					if node.TreePosition != nil {
+						tooltip = "Live conversation " + strings.ToLower(tooltip)
 					}
 					meter := ui.ButtonBase(c).Gap(meterGap).AlignItems(ui.Center).Shrink(0).Label("Context usage").Tooltip(tooltip).Cursor(ui.CursorPointer)
 					if running {
@@ -193,14 +182,14 @@ func (a *app) directoryDialog(c *ui.Context, tab *protocol.LayoutTab, node proto
 	open := true
 	ui.Modal(c.Key("change-directory"), &open, func() {
 		ui.Column(c).Width(480).Gap(12).Children(func() {
-			text(c, "Change directory", 16, ink).FontWeight(650)
+			pageTitle(c, "Change folder")
 			submitted := a.pathPicker(c, &edit.value)
 			valid := strings.TrimSpace(edit.value) != "" && !a.busy() && !locked
 			ui.Row(c).Gap(6).Justify(ui.End).Children(func() {
 				if action(c, "Cancel", false) {
 					open = false
 				}
-				if action(c, "Apply", !valid) || (valid && submitted) {
+				if action(c, "Save", !valid) || (valid && submitted) {
 					a.changeCwd(tab.Id, node, expandHome(edit.value))
 				}
 			})

@@ -53,7 +53,7 @@ func (a *app) pollClaudeStatus(c *ui.Context) {
 
 func (a *app) claudePanel(c *ui.Context) {
 	a.pollClaudeStatus(c)
-	ui.Column(c).Fill().Gap(10).Children(func() {
+	ui.Column(c).FillWidth().Gap(10).Padding(0, 10, 8, 0).Children(func() {
 		text(c, "Claude Code", 16, ink).FontWeight(650)
 		if a.modelsError != "" {
 			text(c, clean(a.modelsError), 12, warning)

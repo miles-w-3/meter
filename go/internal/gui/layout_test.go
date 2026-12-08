@@ -171,15 +171,26 @@ func TestDesktopLayoutControls(t *testing.T) {
 	click("Tab name")
 	driver.Key(ui.Cmd, ui.KeyA)
 	driver.Type("Reconnect")
-	click("Save tab")
+	click("Save")
 	saved()
 	if tabName(*a.activeTab()) != "Reconnect" {
 		t.Fatalf("tab was not renamed: %q", tabName(*a.activeTab()))
 	}
+	// A new tab opens at once under a suggested name, then can be renamed.
+	tabs := len(a.layout.Tabs)
 	click("New tab")
+	saved()
+	if len(a.layout.Tabs) != tabs+1 || tabName(*a.activeTab()) == "Reconnect" {
+		t.Fatal("new tab did not open without a dialog")
+	}
+	if err := driver.RightClick(tabName(*a.activeTab())); err != nil {
+		t.Fatal(err)
+	}
+	click("Rename tab")
 	click("Tab name")
+	driver.Key(ui.Cmd, ui.KeyA)
 	driver.Type("Scratch")
-	click("Save tab")
+	click("Save")
 	saved()
 	if tabName(*a.activeTab()) != "Scratch" || !driver.HasText("Reconnect") {
 		t.Fatal("new tab should have its own name and preserve the other tab")

@@ -45,7 +45,7 @@ func TestStatusBarFitsNarrowPane(t *testing.T) {
 	}, 320, 80)
 	driver.Frame()
 	model, mok := driver.Find("Choose model and thinking")
-	dir, dok := driver.Find("Change directory")
+	dir, dok := driver.Find("Change folder")
 	meter, uok := driver.Find("Context usage")
 	if !mok || !dok || !uok {
 		t.Fatalf("missing status controls: %v %v %v", mok, dok, uok)
@@ -55,6 +55,29 @@ func TestStatusBarFitsNarrowPane(t *testing.T) {
 	}
 	if driver.HasText("idle") || driver.HasText("ctx 19%") {
 		t.Fatal("status bar should not show status or numeric usage")
+	}
+}
+
+func TestContextDialogFitsSmallWindow(t *testing.T) {
+	id := "42"
+	node := protocol.LayoutNode{Id: uuid.New(), ConversationId: &id}
+	p := &pane{connected: true}
+	p.state.Current.ContextUsage = &protocol.ContextUsage{Tokens: 38000, Window: 200000, Breakdown: &protocol.ContextBreakdown{
+		SystemPrompt: 5000, ProjectInstructions: 3000, Skills: 1000, ToolDefinitions: 4000,
+		UserMessages: 7000, AssistantMessages: 10000, ToolResults: 8000,
+	}}
+	a := &app{panes: map[uuid.UUID]*pane{node.Id: p}, contextOpen: &contextScreen{pane: node, conversation: protocol.Conversation{Id: id}}}
+	driver := ui.NewTester(func(c *ui.Context) {
+		c.SetTheme(theme)
+		a.contextDialog(c)
+	}, 640, 480)
+	driver.Frame()
+	if err := driver.Click("Done"); err != nil {
+		t.Fatal(err)
+	}
+	driver.Frame()
+	if a.contextOpen != nil {
+		t.Fatal("context dialog should close")
 	}
 }
 
@@ -86,16 +109,33 @@ func TestContextMeterOpensConversationContext(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver.Frame()
-	for _, value := range []string{"Context", "38,000 / 200,000 tokens", "19%", "Context breakdown", "System prompt", "Project instructions", "Skills", "Tool definitions", "User messages", "Assistant messages", "Tool results", "Free space", "Session", "Conversation ID", id, "/project", "provider/model", "Storage", "/data/meter", "/data/meter/durable.sqlite", "/data/meter/app.sqlite"} {
+	for _, value := range []string{"Context", "38,000 / 200,000 tokens", "19%", "Context breakdown", "System prompt", "Project instructions", "Skills", "Tool definitions", "User messages", "Assistant messages", "Tool results", "Available", "Session", "/project", "provider/model", "Details"} {
 		if !driver.HasText(value) {
 			t.Fatalf("missing %q from context screen: %v", value, driver.Texts())
+		}
+	}
+	// Storage paths and the conversation number stay behind Details.
+	if driver.HasText("/data/meter/durable.sqlite") {
+		t.Fatal("storage paths should start hidden")
+	}
+	if err := driver.Click("Details"); err != nil {
+		t.Fatal(err)
+	}
+	driver.Frame()
+	for _, value := range []string{"Conversation number", id, "/data/meter", "/data/meter/durable.sqlite", "/data/meter/app.sqlite"} {
+		if !driver.HasText(value) {
+			t.Fatalf("missing %q from context details: %v", value, driver.Texts())
 		}
 	}
 	if driver.HasText(title) {
 		t.Fatal("conversation title should not be rendered as modal copy")
 	}
-	if driver.HasText("Close") || driver.HasText("Switch conversation…") {
-		t.Fatal("context modal should not have footer actions")
+	if err := driver.Click("Done"); err != nil {
+		t.Fatal(err)
+	}
+	driver.Frame()
+	if a.contextOpen != nil {
+		t.Fatal("Done should close the context screen")
 	}
 }
 
@@ -166,46 +206,43 @@ func TestSingleConversationPaneTitleVisibleInSurface(t *testing.T) {
 	}
 }
 
+// The thinking toggle lives in the title bar because it applies to every
+// conversation, not to the pane it would otherwise sit in.
 func TestThinkingToggleIsGlobalAndImmediate(t *testing.T) {
-	id := "1"
-	node := protocol.LayoutNode{Id: uuid.New(), ConversationId: &id}
-	tab := protocol.LayoutTab{Id: uuid.New()}
-	setPanes(&tab, []protocol.LayoutNode{node})
 	a := &app{}
-	driver := ui.NewTester(func(c *ui.Context) { c.SetTheme(theme); a.paneHeader(c, &tab, node, "Chat") }, 500, 80)
+	driver := ui.NewTester(func(c *ui.Context) { c.SetTheme(theme); a.thinkingToggle(c) }, 200, 60)
 	driver.Frame()
-	bulb, ok := driver.Find("Hide thinking traces")
-	if !ok {
-		t.Fatal("thinking toggle missing")
-	}
-	closeBefore, ok := driver.Find("Close pane")
-	if !ok {
-		t.Fatal("close control must be visible without hover")
-	}
-	driver.Move(bulb.X+bulb.W/2, bulb.Y+bulb.H/2)
-	driver.Frame()
-	bulbAfter, ok := driver.Find("Hide thinking traces")
-	if !ok || bulbAfter.X != bulb.X || bulbAfter.W != bulb.W {
-		t.Fatalf("thinking toggle moved on hover: %v -> %v", bulb, bulbAfter)
-	}
-	closeAfter, ok := driver.Find("Close pane")
-	if !ok || closeAfter.X != closeBefore.X || closeAfter.X < bulbAfter.X+bulbAfter.W {
-		t.Fatalf("close control shifted or overlaps toggle: %v -> %v", closeBefore, closeAfter)
-	}
-	if err := driver.Click("Hide thinking traces"); err != nil {
+	if err := driver.Click("Hide thinking"); err != nil {
 		t.Fatal(err)
 	}
 	driver.Frame()
 	if !a.hideThinking {
 		t.Fatal("thinking must be hidden immediately")
 	}
-	driver.Frame()
-	if err := driver.Click("Show thinking traces"); err != nil {
+	if err := driver.Click("Show thinking"); err != nil {
 		t.Fatal(err)
 	}
 	driver.Frame()
 	if a.hideThinking {
 		t.Fatal("thinking must be shown again")
+	}
+}
+
+func TestPaneHeaderOffersConversationHistory(t *testing.T) {
+	id := "1"
+	node := protocol.LayoutNode{Id: uuid.New(), ConversationId: &id}
+	tab := protocol.LayoutTab{Id: uuid.New()}
+	setPanes(&tab, []protocol.LayoutNode{node})
+	a := &app{panes: map[uuid.UUID]*pane{node.Id: {connected: true, conversation: id}}}
+	driver := ui.NewTester(func(c *ui.Context) { c.SetTheme(theme); a.paneHeader(c, &tab, node, "Chat") }, 500, 80)
+	driver.Frame()
+	history, ok := driver.Find("Conversation history")
+	closeButton, found := driver.Find("Close pane")
+	if !ok || !found || history.X+history.W > closeButton.X {
+		t.Fatalf("history button missing or overlapping close: %+v %+v", history, closeButton)
+	}
+	if _, ok := driver.Find("Hide thinking"); ok {
+		t.Fatal("the thinking toggle belongs in the title bar")
 	}
 }
 
@@ -261,10 +298,6 @@ func TestPaneHeaderWidthAndCloseVisibility(t *testing.T) {
 			closeButton, ok := driver.Find("Close pane")
 			if !ok {
 				t.Fatal("close button must be visible without hover")
-			}
-			bulb, ok := driver.Find("Hide thinking traces")
-			if !ok || bulb.X+bulb.W > closeButton.X {
-				t.Fatalf("thinking and close controls overlap or are missing: %+v %+v", bulb, closeButton)
 			}
 			if !multiple && (title.X > 100 || closeButton.X < 1100) {
 				t.Fatalf("single-pane header does not use available width: title=%+v close=%+v", title, closeButton)

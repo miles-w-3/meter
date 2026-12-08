@@ -22,7 +22,7 @@ func (p *pane) pasteImage(services ui.Services, text string) bool {
 		return false
 	}
 	if p.queuePending != "" {
-		p.notice = "Wait for the queued message to return."
+		p.notice = "Wait for the queued message to finish moving back first."
 		return true
 	}
 	if len(p.images) >= 4 {
@@ -31,12 +31,12 @@ func (p *pane) pasteImage(services ui.Services, text string) bool {
 	}
 	data, err := items[0].Read(transfer.PNG)
 	if err != nil || len(data) == 0 || len(data) > 2*1024*1024 {
-		p.notice = "The image must be a PNG under 2 MiB."
+		p.notice = "Images must be PNGs under 2 MB."
 		return true
 	}
 	preview, err := ui.DecodeImage(data)
 	if err != nil {
-		p.notice = "Unable to read the pasted image."
+		p.notice = "Couldn't read the pasted image."
 		return true
 	}
 	p.images = append(p.images, draftImage{
@@ -156,7 +156,7 @@ func (a *app) messageImages(c *ui.Context, p *pane, conversation, entry string, 
 	ui.Row(c).FillWidth().MinWidth(0).Gap(8).Wrap().Padding(0, 0, 6).Children(func() {
 		switch {
 		case state.loading:
-			text(c, fmt.Sprintf("Loading %d image(s)…", count), 12, muted)
+			text(c, "Loading "+plural(count, "image", "images")+"…", 12, muted)
 		case state.failed:
 			if ui.ButtonBase(c).Label("Retry loading images").Children(func() { text(c, "Image unavailable · Retry", 12, muted) }).Clicked() {
 				delete(p.transcriptImages, entry)
@@ -176,7 +176,7 @@ func decodeTranscriptThumbnail(data []byte) (ui.ImageSource, error) {
 		return nil, err
 	}
 	if config.Width <= 0 || config.Height <= 0 || int64(config.Width)*int64(config.Height) > 40_000_000 {
-		return nil, fmt.Errorf("image dimensions exceed preview limit")
+		return nil, fmt.Errorf("image is too large to preview")
 	}
 	return ui.DecodeBitmapScaled(data, 192)
 }

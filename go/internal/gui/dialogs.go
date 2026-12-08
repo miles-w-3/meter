@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -60,7 +61,7 @@ func (a *app) dialogs(c *ui.Context) {
 	if a.projectForm {
 		ui.Modal(c.Key("new-project"), &a.projectForm, func() {
 			ui.Column(c).Width(480).Gap(12).Children(func() {
-				text(c, "New project", 16, ink).FontWeight(650)
+				pageTitle(c, "New project")
 				ui.TextInput(c, &a.projectName).Label("Project name").Placeholder("Project name")
 				submitted := a.pathPicker(c, &a.projectPath)
 				valid := !a.busy() && len(a.layout.Tabs) < 24 && strings.TrimSpace(a.projectName) != "" && strings.TrimSpace(a.projectPath) != ""
@@ -97,7 +98,7 @@ func (a *app) dialogs(c *ui.Context) {
 					if action(c, "Cancel", false) {
 						open = false
 					}
-					if action(c, "Save tab", !valid) || (valid && input.Submitted()) {
+					if action(c, "Save", !valid) || (valid && input.Submitted()) {
 						open = false
 						a.save(func(layout *protocol.Layout) {
 							if edit.id == uuid.Nil {
@@ -169,7 +170,7 @@ func (a *app) conversationPalette(c *ui.Context) {
 		ui.Column(c).Width(450).Gap(10).Children(func() {
 			text(c, "Jump to conversation", 16, ink).FontWeight(650)
 			input := ui.TextInput(c, &a.paletteFilter).Label("Search conversations").
-				Placeholder("Search title, path, or ID").AutoFocus()
+				Placeholder("Search by title, folder or number").AutoFocus()
 			needle := strings.ToLower(strings.TrimSpace(a.paletteFilter))
 			submitted := input.Submitted()
 			ui.Scroll(c).MaxHeight(320).Children(func() {
@@ -234,7 +235,11 @@ func (a *app) jumpTo(conversation protocol.Conversation) {
 		}
 	}
 	if projectID == nil {
-		a.notice = "Add this conversation’s directory as a project first."
+		// Offer to add its folder as a project instead of stopping here.
+		a.projectName = filepath.Base(conversation.Cwd)
+		a.projectPath = conversation.Cwd
+		a.pathError = ""
+		a.projectForm = true
 		return
 	}
 

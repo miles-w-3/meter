@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
@@ -48,58 +49,48 @@ func (a *app) applyBackendInfo(info protocol.ServerInfo) {
 	}
 }
 
-func backendRevision(revision string, dirty bool) string {
-	if revision == "" {
-		return "Unavailable"
-	}
-	if dirty {
-		return revision + " (modified source)"
-	}
-	return revision
-}
-
 func (a *app) backendPanel(c *ui.Context) {
 	if !a.backendOpen {
 		return
 	}
 	ui.Modal(c.Key("settings"), &a.backendOpen, func() {
 		ui.Column(c).Width(760).Gap(14).Children(func() {
-			text(c, "Settings", 18, ink).FontWeight(650)
+			pageTitle(c, "Settings")
 			ui.Row(c).Height(470).Gap(20).AlignItems(ui.Stretch).Children(func() {
 				ui.Column(c).Width(145).Gap(4).Children(func() {
-					a.settingsItem(c, "backend", "Backend status")
 					a.settingsItem(c, "appearance", "Appearance")
 					a.settingsItem(c, "models", "Models")
 					if _, ok := a.claudeProvider(); ok {
 						a.settingsItem(c, "claude", "Claude Code")
 					}
-					a.settingsItem(c, "prompt", "Agent Prompt")
+					a.settingsItem(c, "prompt", "Agent prompt")
 					a.settingsItem(c, "voice", "Voice")
 					a.settingsItem(c, "tools", "Tools")
 					a.settingsItem(c, "history", "History Search")
 					a.settingsItem(c, "diffs", "Diffs")
+					a.settingsItem(c, "backend", "Connection")
 				})
 				ui.Box(c).Width(1).Background(theme.Border)
-				ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+				ui.Column(c).Grow(1).MinWidth(0).MinHeight(0).Children(func() {
 					switch a.settingsSection {
-					case "appearance":
-						a.appearancePanel(c)
 					case "models":
 						a.modelsPanel(c)
 					case "claude":
-						a.claudePanel(c)
+						ui.Scroll(c).Grow(1).MinHeight(0).Children(func() { a.claudePanel(c) })
 					case "prompt":
 						a.agentPromptPanel(c)
 					case "voice":
-						ui.Scroll(c).Grow(1).MinHeight(0).Children(func() { a.speechPanel(c) })
+						a.speechPanel(c)
 					case "tools":
 						a.toolsPanel(c)
 					case "history":
 						a.historySettingsPanel(c)
 					case "diffs":
 						a.diffsPanel(c)
+					case "backend":
+						a.backendStatus(c)
 					default:
-						ui.Scroll(c).Grow(1).MinHeight(0).Children(func() { a.backendStatus(c) })
+						a.appearancePanel(c)
 					}
 				})
 			})
@@ -112,8 +103,10 @@ func (a *app) backendPanel(c *ui.Context) {
 	})
 }
 
+// settingsItem selects a page and loads what it shows, so each page is
+// current when opened and none needs its own refresh button.
 func (a *app) settingsItem(c *ui.Context, section, label string) {
-	selected := a.settingsSection == section || (section == "backend" && a.settingsSection == "")
+	selected := a.settingsSection == section || (section == "appearance" && a.settingsSection == "")
 	row := sidebarRow(c.Key("settings-"+section), label, false)
 	if selected {
 		row.Background(selectedFill)
@@ -121,68 +114,107 @@ func (a *app) settingsItem(c *ui.Context, section, label string) {
 	row.Children(func() { text(c, label, 13, ink) })
 	if row.Clicked() {
 		a.settingsSection = section
-		if section == "tools" || section == "history" || section == "diffs" || section == "prompt" {
+		a.loadSettingsSection(section)
+	}
+}
+
+func (a *app) loadSettingsSection(section string) {
+	switch section {
+	case "tools", "history", "diffs", "prompt":
+		if a.api != nil {
 			a.refreshTools()
 		}
-		if section == "models" && !a.modelsLoaded && !a.modelsLoading {
+	case "models":
+		if !a.modelsLoading && a.api != nil && a.ctx != nil && a.update != nil {
 			a.refreshModels()
 		}
-		if section == "claude" {
-			a.claudeStatusAt = time.Time{}
-		}
-		if section == "voice" {
-			a.refreshSpeechStatus()
+	case "claude":
+		a.claudeStatusAt = time.Time{}
+	case "voice":
+		a.refreshSpeechStatus()
+	case "backend":
+		if a.api != nil && a.ctx != nil && a.update != nil {
+			a.runBackendAction("Refresh")
 		}
 	}
 }
 
+// backendActionLabel is how a service operation is named on its button.
+func backendActionLabel(operation string) string {
+	switch operation {
+	case "Restart backend":
+		return "Restart service"
+	case "Redeploy bundled backend":
+		return "Reinstall service"
+	}
+	return operation
+}
+
+func backendRevision(revision string, dirty bool) string {
+	if revision == "" {
+		return "Unknown"
+	}
+	if dirty {
+		return revision + " (local changes)"
+	}
+	return revision
+}
+
 func (a *app) backendStatus(c *ui.Context) {
 	info := a.backendInfo
-	state := "Unavailable"
-	if a.backendOnline {
-		state = "Running"
-		if info.Transport != nil {
-			state += " · " + string(*info.Transport)
-		}
-	}
 	revision := ""
 	if info.Revision != nil {
 		revision = *info.Revision
 	}
-	ui.Column(c).Gap(12).Children(func() {
-		text(c, "Backend status", 16, ink).FontWeight(650)
-		text(c, state, 13, muted)
-		backendField(c, "Running revision", backendRevision(revision, info.Dirty != nil && *info.Dirty))
-		backendField(c, "Bundled revision", backendRevision(a.backend.Revision, a.backend.Dirty))
-		a.agentPathSettings(c)
-		if a.backendNotice != "" {
-			text(c, clean(a.backendNotice), 12, muted)
+	settingsPage(c, "Connection", func() {
+		state := "Not connected"
+		if a.backendOnline {
+			state = "Connected"
 		}
 		pending := a.backendPending != ""
-		if a.backendConfirm != "" {
-			text(c, "Active sessions will reconnect after the backend starts.", 12, muted)
-			ui.Row(c).Gap(8).Children(func() {
-				if action(c, "Cancel", pending) {
-					a.backendConfirm = ""
-				}
-				if action(c, a.backendConfirm, pending) {
-					operation := a.backendConfirm
-					a.backendConfirm = ""
-					a.runBackendAction(operation)
-				}
-			})
-			return
-		}
-		ui.Row(c).Gap(8).Children(func() {
-			if action(c, "Refresh", pending) {
+		settingRow(c, "service", state, "meter runs a background service that keeps conversations going while windows are closed.", func() {
+			if a.backendConfirm != "" {
+				return
+			}
+			if action(c, "Check again", pending) {
 				a.runBackendAction("Refresh")
 			}
-			if action(c, "Restart", pending || a.backend.Restart == nil) {
+			if action(c, "Restart service", pending || a.backend.Restart == nil) {
 				a.backendConfirm = "Restart backend"
 			}
-			if action(c, "Redeploy bundled backend", pending || !a.backend.CanRedeploy) {
-				a.backendConfirm = "Redeploy bundled backend"
+		})
+		if a.backendNotice != "" {
+			noticeLine(c, a.backendNotice)
+		}
+		if a.backendConfirm != "" {
+			ui.Column(c).FillWidth().Gap(8).Padding(10).Radius(inputRadius).Background(panel).Children(func() {
+				text(c, "Open conversations reconnect automatically once the service is back.", 12, ink)
+				ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
+					if action(c, "Cancel", pending) {
+						a.backendConfirm = ""
+					}
+					if action(c, backendActionLabel(a.backendConfirm), pending) {
+						operation := a.backendConfirm
+						a.backendConfirm = ""
+						a.runBackendAction(operation)
+					}
+				})
+			})
+		}
+		disclosure(c, "connection-advanced", "Advanced", &a.connectionAdvanced, func() {
+			transport := "Unknown"
+			if info.Transport != nil {
+				transport = string(*info.Transport)
 			}
+			backendField(c, "Service build", backendRevision(revision, info.Dirty != nil && *info.Dirty))
+			backendField(c, "App build", backendRevision(a.backend.Revision, a.backend.Dirty))
+			backendField(c, "Connection type", transport)
+			settingRow(c, "reinstall", "Reinstall service", "Replaces the running service with the one included in this app.", func() {
+				if action(c, "Reinstall", pending || !a.backend.CanRedeploy || a.backendConfirm != "") {
+					a.backendConfirm = "Redeploy bundled backend"
+				}
+			})
+			a.agentPathSettings(c)
 		})
 	})
 }
@@ -204,65 +236,57 @@ func (a *app) dictationEngineSettings(c *ui.Context, info protocol.ServerInfo) {
 		}()
 	}
 	if !a.dictationEngineLoaded {
-		backendField(c, "Dictation", "Loading…")
+		settingRow(c, "dictation-engine", "Dictation engine", "Loading…", nil)
 		return
 	}
-	labels := []string{"Cohere Nano Q4", "Parakeet Q8"}
 	engines := []string{"nano", "parakeet"}
-	selected := labels[0]
+	selected := 0
 	if a.dictationEngineDraft == "parakeet" {
-		selected = labels[1]
+		selected = 1
 	}
-	pending := a.backendPending != "" || a.dictationEnginePending
-	ui.Row(c.Key("dictation-engine")).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-		text(c, "Dictation engine", 12, muted).Grow(1)
-		before := selected
-		ui.Select(c, &selected, labels).Label("Dictation engine").Disabled(pending || a.backend.SaveDictationEngine == nil)
-		if selected != before {
-			for i, label := range labels {
-				if selected == label {
-					a.saveDictationEngine(engines[i])
-					break
-				}
-			}
-		}
-	})
 	status := "Unavailable"
 	if a.backend.DictationStatus != nil {
 		status = a.backend.DictationStatus(a.dictationEngineDraft)
 	} else if info.Dictation != nil {
 		status = string(*info.Dictation)
 	}
-	statusLabel := map[string]string{"ready": "Installed", "model_missing": "Model missing", "worker_missing": "Worker missing"}[status]
-	if statusLabel == "" {
-		statusLabel = "Unavailable"
+	description := map[string]string{
+		"ready":          "Ready. Dictation runs on this computer.",
+		"model_missing":  "Needs a one-time download. Dictation then runs on this computer.",
+		"worker_missing": "This engine isn't included in this build of meter.",
+	}[status]
+	if description == "" {
+		description = "Not available right now."
 	}
-	backendField(c, "Selected engine status", statusLabel)
-	if status == "model_missing" {
-		text(c, "Download the selected model from Hugging Face for offline dictation.", 12, muted)
-		if action(c, "Download model", pending || a.backend.Download == nil) {
-			a.runBackendAction("Download model")
-		}
+	pending := a.backendPending != "" || a.dictationEnginePending
+	if settingChoice(c, "dictation-engine", "Dictation engine", description, &selected,
+		pending || a.backend.SaveDictationEngine == nil, dictationEngineLabel("nano"), dictationEngineLabel("parakeet")) {
+		a.saveDictationEngine(engines[selected])
 	}
-	if status == "worker_missing" {
-		text(c, "The selected dictation worker is not installed.", 12, warning)
+	if status == "model_missing" && action(c, "Download "+dictationEngineLabel(a.dictationEngineDraft), pending || a.backend.Download == nil) {
+		a.runBackendAction("Download model")
 	}
 	if info.DictationEngine != nil && string(*info.DictationEngine) != a.dictationEngineDraft {
-		text(c, "Restart the backend to use the selected engine. Currently running: "+dictationEngineLabel(string(*info.DictationEngine))+".", 12, muted)
+		settingRow(c, "dictation-restart", "Restart to switch engines",
+			"Still using "+dictationEngineLabel(string(*info.DictationEngine))+". Restarting reconnects open conversations.", func() {
+				if action(c, "Restart now", pending || a.backend.Restart == nil) {
+					a.runBackendAction("Restart backend")
+				}
+			})
 	}
 	if a.dictationDownloadNotice != "" {
-		text(c, clean(a.dictationDownloadNotice), 12, muted)
+		noticeLine(c, a.dictationDownloadNotice)
 	}
 	if a.dictationEngineNotice != "" {
-		text(c, clean(a.dictationEngineNotice), 12, warning)
+		noticeLine(c, a.dictationEngineNotice)
 	}
 }
 
 func dictationEngineLabel(engine string) string {
 	if engine == "parakeet" {
-		return "Parakeet Q8"
+		return "Parakeet"
 	}
-	return "Cohere Nano Q4"
+	return "Cohere Nano"
 }
 
 func (a *app) saveDictationEngine(engine string) {
@@ -309,31 +333,31 @@ func (a *app) agentPathSettings(c *ui.Context) {
 	}
 	pending := a.backendPending != "" || a.agentPathPending || !a.agentPathLoaded
 	ui.Column(c.Key("agent-path")).Gap(4).MinWidth(0).Children(func() {
-		text(c, "Agent PATH", 12, muted)
+		text(c, "Command search path", 13, ink).FontWeight(600)
 		if source := a.backendInfo.AgentPathSource; source != nil {
-			text(c, "Source: "+clean(*source), 12, muted)
+			text(c, "Currently from: "+clean(*source), 12, muted)
 		}
 		if current := a.backendInfo.AgentPath; current != nil {
 			display := *current
 			if display == "" {
-				display = "(empty)"
+				display = "Empty"
 			}
 			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Children(func() {
-				text(c, "Running PATH: "+clean(display), 12, muted).Font(monoFont).Grow(1).MinWidth(0).SingleLine().Tooltip(clean(display))
-				content.CopyButton(c, content.CopyButtonOptions{Text: *current, Label: "Copy running PATH", Size: uitheme.ButtonExtraSmall})
+				text(c, "In use: "+clean(display), 12, muted).Font(monoFont).Grow(1).MinWidth(0).SingleLine().Tooltip(clean(display))
+				content.CopyButton(c, content.CopyButtonOptions{Text: *current, Label: "Copy the path in use", Size: uitheme.ButtonExtraSmall})
 			})
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.TextInputBase(c, &a.agentPathDraft).Label("Agent PATH").Placeholder("Automatic").
+			ui.TextInputBase(c, &a.agentPathDraft).Label("Command search path").Placeholder("Detect automatically").
 				Grow(1).MinWidth(0).Padding(7, 9).Radius(6).Background(panel).ReadOnly(pending)
-			if action(c, "Save PATH", pending || a.agentPathDraft == a.agentPathSaved) {
+			if action(c, "Save", pending || a.agentPathDraft == a.agentPathSaved) {
 				a.saveAgentPath(a.agentPathDraft)
 			}
 		})
 		if a.agentPathNotice != "" {
-			text(c, clean(a.agentPathNotice), 12, warning)
+			noticeLine(c, a.agentPathNotice)
 		}
-		text(c, "Override replaces PATH. Use colon-separated directories; blank means automatic. Restart backend to apply.", 12, muted)
+		text(c, "Folders the agent searches for commands, separated by colons. Leave blank to detect them automatically. Applies after the service restarts.", 12, muted)
 	})
 }
 
@@ -369,20 +393,26 @@ func (a *app) runBackendAction(operation string) {
 	}
 	a.backendPending = operation
 	if operation == "Download model" {
-		a.dictationDownloadNotice = "Downloading and verifying model…"
+		a.dictationDownloadNotice = "Downloading model…"
 	} else {
 		a.backendNotice = map[string]string{
-			"Refresh": "Checking backend…", "Restart backend": "Restarting backend…", "Redeploy bundled backend": "Deploying bundled backend…",
+			"Refresh": "Checking connection…", "Restart backend": "Restarting service…", "Redeploy bundled backend": "Reinstalling service…",
 		}[operation]
 	}
 	engine := a.dictationEngineDraft
 	go func() {
 		var info protocol.ServerInfo
 		var err error
+		haveInfo := true
 		switch operation {
 		case "Download model":
 			err = a.backend.Download(a.ctx, engine)
-			info, _ = a.api.Info(a.ctx)
+			var infoErr error
+			info, infoErr = a.api.Info(a.ctx)
+			haveInfo = infoErr == nil
+			if err == nil && infoErr != nil {
+				err = fmt.Errorf("Model downloaded, but couldn't refresh service status: %w", infoErr)
+			}
 		case "Restart backend", "Redeploy bundled backend":
 			info, err = a.backend.Restart(a.ctx, operation == "Redeploy bundled backend")
 		default:
@@ -390,7 +420,9 @@ func (a *app) runBackendAction(operation string) {
 		}
 		a.update(func() {
 			a.backendPending = ""
-			a.applyBackendInfo(info)
+			if haveInfo {
+				a.applyBackendInfo(info)
+			}
 			if operation == "Download model" {
 				a.dictationDownloadNotice = ""
 				if err != nil {

@@ -55,7 +55,7 @@ func (a *app) diagram(source string) *mermaidEntry {
 		a.evictOldestDiagram()
 	}
 	if len(a.mermaidCache) >= 16 || a.ctx == nil || a.update == nil {
-		return &mermaidEntry{err: fmt.Errorf("renderer unavailable")}
+		return &mermaidEntry{err: fmt.Errorf("preview unavailable")}
 	}
 	item := &mermaidEntry{owner: a, loading: true, lastUsed: a.mermaidClock}
 	a.mermaidCache[source] = item
@@ -176,9 +176,9 @@ func (a *app) mermaidBlock(c *ui.Context, b *mmd.CodeBlockView) {
 				actions()
 			})
 			if item.loading {
-				text(c, "Rendering diagram…", 12, muted)
+				text(c, "Drawing diagram…", 12, muted)
 			} else if item.err != nil {
-				text(c, "Diagram unavailable: "+item.err.Error(), 12, warning)
+				noticeLine(c, "Couldn't draw this diagram: "+item.err.Error())
 			}
 			mermaidSource(c, source, b.Language)
 			return
@@ -203,7 +203,7 @@ func (a *app) saveDiagram(svg string) {
 			err = os.WriteFile(path, []byte(svg), 0644)
 		}
 		if err != nil && a.update != nil {
-			a.update(func() { a.notice = "Unable to save SVG: " + err.Error() })
+			a.update(func() { a.notice = "Couldn't save the diagram: " + err.Error() })
 		}
 	}()
 }

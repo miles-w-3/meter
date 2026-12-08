@@ -66,6 +66,7 @@ func (a *app) viewWithDictation(c *ui.Context, beginDictation func(uuid.UUID, *p
 			Trailing: func() {
 				ui.Row(c).Padding(0, 16, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 					a.daemonPill(c)
+					a.thinkingToggle(c)
 					if iconButton(c, refreshIcon, "Refresh", a.fetching || a.creating || a.saving).Clicked() {
 						if a.conflict || !a.loaded {
 							a.reload()
@@ -77,9 +78,7 @@ func (a *app) viewWithDictation(c *ui.Context, beginDictation func(uuid.UUID, *p
 						if !a.modelsLoaded && !a.modelsLoading && a.api != nil && a.ctx != nil && a.update != nil {
 							a.refreshModels()
 						}
-						if a.settingsSection == "tools" || a.settingsSection == "diffs" {
-							a.refreshTools()
-						}
+						a.loadSettingsSection(a.settingsSection)
 						a.backendOpen = true
 					}
 				})
@@ -95,9 +94,12 @@ func (a *app) viewWithDictation(c *ui.Context, beginDictation func(uuid.UUID, *p
 				}
 				if a.notice != "" {
 					ui.Row(c).Padding(8, 16).Gap(10).Background(sidebar).AlignItems(ui.Center).Children(func() {
-						text(c, a.notice, 13, warning).Grow(1)
-						if a.conflict && action(c, "Reload layout", a.fetching) {
+						ui.Box(c).Grow(1).MinWidth(0).Children(func() { noticeLine(c, a.notice) })
+						if a.conflict && action(c, "Reload", a.fetching) {
 							a.reload()
+						}
+						if iconButton(c, closeIcon, "Dismiss", false).Clicked() {
+							a.notice = ""
 						}
 					})
 				}
@@ -105,15 +107,22 @@ func (a *app) viewWithDictation(c *ui.Context, beginDictation func(uuid.UUID, *p
 					a.surface(c, project, tab)
 					return
 				}
-				ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(8).Children(func() {
+				ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(10).Children(func() {
 					switch {
 					case !a.loaded:
-						text(c, "Loading workspace", 22, ink).FontWeight(650)
+						text(c, "Loading…", 15, muted)
 					case hasProject:
-						text(c, "Create a tab to organize your panes.", 15, muted)
+						text(c, "This project has no tabs yet", 18, ink).FontWeight(650)
+						if mygoui.Button(c, mygoui.ButtonOptions{Label: "New tab", Disabled: a.busy()}).Clicked() {
+							a.newTab()
+						}
 					default:
-						text(c, "Choose or add a project", 22, ink).FontWeight(650)
-						text(c, "Projects start from a directory on the daemon host.", 13, muted)
+						text(c, "Choose or add a project", 18, ink).FontWeight(650)
+						text(c, "Each project starts from a folder you work in.", 13, muted)
+						if mygoui.Button(c, mygoui.ButtonOptions{Label: "Add project", Disabled: a.busy()}).Clicked() {
+							a.pathError = ""
+							a.projectForm = true
+						}
 					}
 				})
 			})
@@ -161,7 +170,7 @@ func (a *app) sidebarView(c *ui.Context, project protocol.Project) {
 						text(c, item.Name, 13, color).Grow(1).MinWidth(0).SingleLine()
 						if count > 0 {
 							text(c, fmt.Sprint(count), 11, runningColor).Font(monoFont).FontFeatures("tnum").Shrink(0).
-								Tooltip(fmt.Sprintf("%d running panes", count))
+								Tooltip(plural(count, "conversation running", "conversations running"))
 						}
 					})
 					row.ContextMenu(func(m *ui.Menu) { a.projectMenu(m, item, selected) })
@@ -184,8 +193,9 @@ func (a *app) sidebarView(c *ui.Context, project protocol.Project) {
 			})
 		}
 		ui.Box(c).Height(1).Background(theme.Border)
-		sectionLabel(c, "Recent")
-		filter := ui.TextInputBase(c, &a.filter).Placeholder("Filter conversations").Label("Filter conversations").Padding(7, 9).Radius(inputRadius).Background(panel)
+		sectionLabel(c, "Open conversations")
+		filter := ui.TextInputBase(c, &a.filter).Placeholder("Filter open conversations").Label("Filter open conversations").
+			Tooltip("Press ⌘K to search every conversation").Padding(7, 9).Radius(inputRadius).Background(panel)
 		if filter.Focused() {
 			a.dictationTextFocused = true
 			filter.Border(1, theme.Focus)
@@ -308,14 +318,14 @@ func (a *app) daemonStatus() (string, ui.Color) {
 	case !a.backendOnline && a.backendPending != "":
 		return "Reconnecting", warning
 	case !a.backendOnline:
-		return "Backend offline", warning
+		return "Disconnected", warning
 	case !a.loaded:
 		return "Connecting", warning
 	case a.streamsDown():
 		// The backend can stop between health checks; the streams notice first.
 		return "Reconnecting", warning
 	}
-	return "Local daemon", theme.Success
+	return "Connected", theme.Success
 }
 
 // streamsDown reports whether every pane showing a conversation has lost its
@@ -334,10 +344,30 @@ func (a *app) streamsDown() bool {
 	return watching
 }
 
+// thinkingToggle shows or hides the agent's thinking in every conversation.
+func (a *app) thinkingToggle(c *ui.Context) {
+	label := "Hide thinking"
+	if a.hideThinking {
+		label = "Show thinking"
+	}
+	button := iconButton(c, bulbIcon, label, a.toolsPending).Role(ui.RoleToggleButton).Checked(!a.hideThinking).
+		Tooltip(label + " in all conversations")
+	if !a.hideThinking {
+		button.Background(panel)
+	}
+	if button.Clicked() {
+		a.hideThinking = !a.hideThinking
+		show := !a.hideThinking
+		if a.api != nil {
+			a.updateTools(protocol.ToolSettingsChange{ShowThinking: &show})
+		}
+	}
+}
+
 func (a *app) daemonPill(c *ui.Context) {
 	label, color := a.daemonStatus()
 	if mygoui.Button(c, mygoui.ButtonOptions{
-		Label: label, Tooltip: "Backend info", Variant: mygoui.ButtonSecondary, Size: uitheme.ButtonExtraSmall,
+		Label: label, Tooltip: "Connection details", Variant: mygoui.ButtonSecondary, Size: uitheme.ButtonExtraSmall,
 		Content: func() {
 			ui.Box(c).Size(6, 6).Radius(3).Background(color)
 			text(c, label, 11, muted)
@@ -346,7 +376,7 @@ func (a *app) daemonPill(c *ui.Context) {
 		a.backendConfirm = ""
 		a.settingsSection = "backend"
 		a.backendOpen = true
-		a.runBackendAction("Refresh")
+		a.loadSettingsSection("backend")
 	}
 }
 
@@ -471,14 +501,14 @@ func (a *app) projectHeader(c *ui.Context, project protocol.Project, active *pro
 							a.save(func(layout *protocol.Layout) { layout.ActiveTab = &tab.Id })
 						}
 						ui.Row(c.Key("close")).Size(closeSize, closeSize).Shrink(0).Center().Children(func() {
-							if selected && row.Hovered() && iconButton(c, closeIcon, "Close tab "+tabName(tab), a.busy()).AlignSelf(ui.Center).Clicked() {
+							if (selected || row.Hovered()) && iconButton(c, closeIcon, "Close tab "+tabName(tab), a.busy()).AlignSelf(ui.Center).Clicked() {
 								a.requestCloseTab(tab)
 							}
 						})
 					})
 				}
 				if ghostPlus(c.Key("new-tab"), "New tab", a.busy() || len(a.layout.Tabs) >= 24).Clicked() {
-					a.tabEditor = &editor{id: uuid.Nil, suggestion: suggestTabName(a.layout, *a.layout.ActiveProject)}
+					a.newTab()
 				}
 			})
 		})
@@ -516,7 +546,7 @@ func (a *app) tabStatus(tab protocol.LayoutTab) string {
 func (a *app) requestCloseTab(tab protocol.LayoutTab) {
 	for _, node := range orderedPanes(&tab) {
 		if node.PendingFork != nil {
-			a.notice = "Resolve the pending branch send before closing this tab."
+			a.notice = "Finish or retry the branch you started before closing this tab."
 			return
 		}
 	}
@@ -526,6 +556,18 @@ func (a *app) requestCloseTab(tab protocol.LayoutTab) {
 		return
 	}
 	a.closeTab(tab.Id)
+}
+
+// newTab adds a tab to the active project under a suggested name, which can
+// be changed later from the tab's menu.
+func (a *app) newTab() {
+	if a.layout.ActiveProject == nil || a.busy() || len(a.layout.Tabs) >= 24 {
+		return
+	}
+	project := *a.layout.ActiveProject
+	a.tabEditor, a.cwdEditor = nil, nil
+	a.paneScroll.X = 0
+	a.save(func(layout *protocol.Layout) { addTab(layout, project, suggestTabName(*layout, project)) })
 }
 
 func (a *app) closeTab(id uuid.UUID) {
@@ -682,7 +724,7 @@ func (a *app) renderPane(c *ui.Context, project protocol.Project, tab *protocol.
 			})
 			a.dictationPreview(c, p)
 			if p.notice != "" {
-				text(c, clean(p.notice), 12, warning)
+				noticeLine(c, p.notice)
 			}
 		})
 		a.paneStatusLine(c, tab, node, cwd, false, p)
@@ -701,13 +743,14 @@ func (a *app) renderPane(c *ui.Context, project protocol.Project, tab *protocol.
 		a.loadPinnedHistory(p, position)
 		a.paneHeader(c, tab, node, title)
 		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-			ui.Row(c).FillWidth().Padding(8, 16).Children(func() {
-				text(c, "Tree preview · send a message to branch conversation", 12, warning)
+			ui.Row(c).FillWidth().Padding(8, 16).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, historyIcon).Size(14, 14).Shrink(0).TextColor(accent)
+				text(c, "Viewing an earlier point. Send a message to branch from here.", 12, muted)
 			})
 			if p.historyError != "" {
-				text(c, clean(p.historyError), 12, warning)
+				ui.Row(c).FillWidth().Padding(0, 16).Children(func() { noticeLine(c, p.historyError) })
 			} else if p.historyLoading && len(p.historical.Entries()) == 0 {
-				text(c, "Loading historical transcript…", 12, muted)
+				text(c, "Loading earlier messages…", 12, muted).Padding(0, 16)
 			} else {
 				a.transcriptState(c, p, position.ConversationId, &p.historical, func() { a.olderPinnedHistory(p, position) }, p.historyLoading)
 			}
@@ -719,7 +762,7 @@ func (a *app) renderPane(c *ui.Context, project protocol.Project, tab *protocol.
 						OnSubmit: func(string) { a.beginFork(tab.Id, node, p) },
 					})
 					a.dictationPreview(c, p)
-				} else if !p.forkInFlight && action(c, "Retry branch", a.busy()) {
+				} else if !p.forkInFlight && action(c, "Retry", a.busy()) {
 					if p.forkReceipt != nil {
 						a.finishFork(tab.Id, node.Id, node.PendingFork.RequestId, p)
 					} else {
@@ -727,10 +770,13 @@ func (a *app) renderPane(c *ui.Context, project protocol.Project, tab *protocol.
 					}
 				}
 				if p.notice != "" {
-					text(c, clean(p.notice), 12, warning)
+					noticeLine(c, p.notice)
 				}
 			})
 		})
+		// Show the usual pane footer while previewing, but keep live model and
+		// folder settings read-only until the user returns to the live point.
+		a.paneStatusLine(c, tab, node, conversation.Cwd, true, p)
 		return
 	}
 	running := p.connected && p.state.Current.Status == "running"
@@ -766,7 +812,7 @@ func (a *app) renderPane(c *ui.Context, project protocol.Project, tab *protocol.
 		})
 
 		a.dictationPreview(c, p)
-		if p.rejected && action(c, "Dismiss rejection", false) {
+		if p.rejected && action(c, "Back to draft", false) {
 			p.restoreSubmission()
 			p.rejected, p.notice = false, ""
 		}
@@ -774,7 +820,7 @@ func (a *app) renderPane(c *ui.Context, project protocol.Project, tab *protocol.
 			a.send(p, id, "prompt", true)
 		}
 		if p.notice != "" {
-			text(c, clean(p.notice), 12, muted)
+			noticeLine(c, p.notice)
 		}
 	})
 	a.paneStatusLine(c, tab, node, conversation.Cwd, !p.connected || running, p)

@@ -82,7 +82,7 @@ func TestTreeSelectionAndForkSwitch(t *testing.T) {
 		t.Fatal(err)
 	}
 	driver.Frame()
-	if err := driver.Click("Jump to selection"); err != nil {
+	if err := driver.Click("Go to message"); err != nil {
 		t.Fatal(err)
 	}
 	step()

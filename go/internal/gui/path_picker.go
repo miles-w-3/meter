@@ -92,7 +92,7 @@ func fuzzyMatch(value, query string) bool {
 }
 
 func (a *app) pathPicker(c *ui.Context, value *string) bool {
-	input := ui.TextInput(c, value).Label("Directory").Placeholder("~/projects/…").AutoFocus()
+	input := ui.TextInput(c, value).Label("Folder").Placeholder("~/projects/…").AutoFocus()
 	if a.pathQuery != *value {
 		query := *value
 		a.pathQuery = query
@@ -136,7 +136,7 @@ func (a *app) pathPicker(c *ui.Context, value *string) bool {
 		})
 	})
 	if a.pathError != "" {
-		text(c, a.pathError, 12, warning)
+		noticeLine(c, a.pathError)
 	}
 	return input.Submitted()
 }

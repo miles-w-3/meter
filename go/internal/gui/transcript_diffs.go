@@ -1,8 +1,6 @@
 package gui
 
 import (
-	"fmt"
-
 	"github.com/egoist/mygo/ui"
 )
 
@@ -61,7 +59,7 @@ func (a *app) messageDiffs(p *pane, conversation, entry string) *transcriptDiffs
 func diffStatus(c *ui.Context, p *pane, entry string, count int, diffs *transcriptDiffs) {
 	switch {
 	case diffs.loading:
-		text(c, fmt.Sprintf("Loading %d diff(s)…", count), 12, muted).Padding(0, paneGutter, 4, paneTextInset)
+		text(c, "Loading "+plural(count, "diff", "diffs")+"…", 12, muted).Padding(0, paneGutter, 4, paneTextInset)
 	case diffs.failed:
 		ui.Row(c).Padding(0, paneGutter, 4, paneTextInset).Children(func() {
 			if ui.ButtonBase(c).Label("Retry loading diffs").Children(func() { text(c, "Diff unavailable · Retry", 12, muted) }).Clicked() {

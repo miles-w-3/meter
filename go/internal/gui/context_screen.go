@@ -16,6 +16,7 @@ type contextScreen struct {
 	conversation protocol.Conversation
 	pane         protocol.LayoutNode
 	cwd          string
+	details      bool
 }
 
 func (a *app) openContextScreen(node protocol.LayoutNode, cwd string, p *pane) {
@@ -30,15 +31,18 @@ func (a *app) openContextScreen(node protocol.LayoutNode, cwd string, p *pane) {
 		}
 	}
 	if p.state.Current.Selection != nil && p.state.Current.Selection.Model != nil {
-		model := p.state.Current.Selection.Model.Provider + "/" + p.state.Current.Selection.Model.ModelId
-		conversation.Model = model
+		ref := *p.state.Current.Selection.Model
+		conversation.Model = ref.Provider + "/" + ref.ModelId
+		if info := a.modelInfo(ref); info != nil {
+			conversation.Model = info.Name
+		}
 	}
 	a.contextOpen = &contextScreen{conversation: conversation, pane: node, cwd: cwd}
 }
 
 func contextStatus(p *pane) string {
 	if p == nil {
-		return "Detached"
+		return "Not open"
 	}
 	if !p.connected {
 		return "Reconnecting"
@@ -71,11 +75,11 @@ func contextMeter(c *ui.Context, usage *protocol.ContextUsage) {
 	ui.Column(c.Key("context-meter-detail")).Gap(10).Padding(14).Radius(8).Background(panel).Children(func() {
 		ui.Row(c).FillWidth().AlignItems(ui.End).Children(func() {
 			ui.Column(c).Grow(1).Gap(3).Children(func() {
-				text(c, "Active model context", 12, muted).FontWeight(600)
+				text(c, "Context used", 12, muted).FontWeight(600)
 				if known {
 					text(c, fmt.Sprintf("%s / %s tokens", formatCount(usage.Tokens), formatCount(usage.Window)), 18, ink).Font(monoFont).FontWeight(650)
 				} else {
-					text(c, "Not reported yet", 18, ink).FontWeight(650)
+					text(c, "Not available yet", 18, ink).FontWeight(650)
 				}
 			})
 			if known {
@@ -112,7 +116,7 @@ func contextBreakdown(c *ui.Context, usage *protocol.ContextUsage) {
 			{label: "User messages", tokens: breakdown.UserMessages},
 			{label: "Assistant messages", tokens: breakdown.AssistantMessages},
 			{label: "Tool results", tokens: breakdown.ToolResults},
-			{label: "Free space", tokens: max(0, usage.Window-usage.Tokens), free: true},
+			{label: "Available", tokens: max(0, usage.Window-usage.Tokens), free: true},
 		}
 		visible := parts[:0]
 		for _, part := range parts {
@@ -149,22 +153,19 @@ func contextMetadata(c *ui.Context, a *app, screen *contextScreen, p *pane) {
 			Workspace:     filepath.Join(a.clientData, "app.sqlite"),
 		}
 	}
-	ui.Column(c.Key("session-meta")).Gap(14).Children(func() {
+	ui.Column(c.Key("context-details")).Gap(12).Padding(12).Radius(8).Background(panel).Children(func() {
+		text(c, "Session", 13, ink).FontWeight(650)
+		contextField(c, "Model", conversation.Model, "Copy model")
+		contextField(c, "Folder", screen.cwd, "Copy folder")
+		contextField(c, "Status", contextStatus(p), "")
+	})
+	disclosure(c, "context-files", "Details", &screen.details, func() {
+		contextField(c, "Conversation number", conversation.Id, "Copy conversation number")
 		if storage != nil {
-			ui.Column(c.Key("context-storage")).Gap(10).Padding(12).Radius(8).Background(sidebar).Children(func() {
-				text(c, "Storage", 13, ink).FontWeight(650)
-				contextField(c, "Data directory", storage.DataDirectory, "Copy data directory")
-				contextField(c, "Conversation database", storage.Conversations, "Copy conversation database path")
-				contextField(c, "Workspace database", storage.Workspace, "Copy workspace database path")
-			})
+			contextField(c, "Data folder", storage.DataDirectory, "Copy data folder")
+			contextField(c, "Conversation database", storage.Conversations, "Copy conversation database path")
+			contextField(c, "Workspace database", storage.Workspace, "Copy workspace database path")
 		}
-		ui.Column(c.Key("context-details")).Gap(12).Padding(12).Radius(8).Background(panel).Children(func() {
-			text(c, "Session", 13, ink).FontWeight(650)
-			contextField(c, "Conversation ID", conversation.Id, "Copy conversation ID")
-			contextField(c, "Working directory", screen.cwd, "Copy working directory")
-			contextField(c, "Model", conversation.Model, "Copy model")
-			contextField(c, "Status", contextStatus(p), "")
-		})
 	})
 }
 
@@ -174,20 +175,29 @@ func (a *app) contextDialog(c *ui.Context) {
 		return
 	}
 	open := true
+	width, height := c.Size()
+	// Leave room for the title, footer and modal margins at small window sizes.
+	modalWidth := max(float32(100), min(float32(640), width-32))
+	scrollHeight := max(float32(100), min(float32(520), height-160))
 	ui.Modal(c.Key("conversation-context"), &open, func() {
 		p := a.panes[screen.pane.Id]
-		ui.Column(c).Width(640).Gap(14).Children(func() {
-			text(c, "Context", 17, ink).FontWeight(650)
+		ui.Column(c).Width(modalWidth).Gap(14).Children(func() {
+			pageTitle(c, "Context")
 			var usage *protocol.ContextUsage
 			if p != nil {
 				usage = p.state.Current.ContextUsage
 			}
-			ui.Scroll(c).MaxHeight(520).Children(func() {
+			ui.Scroll(c).MaxHeight(scrollHeight).Children(func() {
 				ui.Column(c).Gap(14).Padding(0, 8, 0, 0).Children(func() {
 					contextMeter(c, usage)
 					contextMetadata(c, a, screen, p)
 					contextBreakdown(c, usage)
 				})
+			})
+			ui.Row(c).Justify(ui.End).Children(func() {
+				if action(c, "Done", false) {
+					open = false
+				}
 			})
 		})
 	})

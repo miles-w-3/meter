@@ -57,88 +57,64 @@ func (a *app) applyDiffSettings(status protocol.ToolsStatus) {
 }
 
 func (a *app) toolsPanel(c *ui.Context) {
-	ui.Column(c).Fill().Gap(12).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			text(c, "Tools", 16, ink).FontWeight(650).Grow(1)
-			if action(c, "Refresh", a.toolsPending || !a.backendOnline || !slices.Contains(a.backendInfo.Capabilities, "tool-settings")) {
-				a.refreshTools()
-			}
-		})
+	settingsPage(c, "Tools", func() {
 		if !a.backendOnline {
-			text(c, "Backend unavailable", 13, muted)
+			text(c, "Not connected to the meter service.", 13, muted)
 			return
 		}
 		if !slices.Contains(a.backendInfo.Capabilities, "tool-settings") {
-			text(c, "The running backend needs an update to configure tools.", 13, muted)
+			text(c, "This version of the service can't change tools. Restart it from Connection to update.", 13, muted)
 			return
 		}
 		if a.toolsError != "" {
-			text(c, clean(a.toolsError), 12, warning)
+			noticeLine(c, a.toolsError)
 		}
 		if !a.toolsLoaded {
-			if a.toolsPending {
-				text(c, "Loading tools…", 13, muted)
-			}
+			text(c, "Loading…", 13, muted)
 			return
 		}
 		if fetch := a.toolsStatus.WebFetch; fetch != nil {
-			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-				text(c, "Web Fetch", 14, ink).FontWeight(600).Grow(1)
-				if action(c, toolSwitchLabel(fetch.Enabled), a.toolsPending) {
-					var change protocol.ToolSettingsChange
-					change.WebFetch = new(struct {
-						Enabled *bool `json:"enabled,omitempty"`
-					})
-					enabled := !fetch.Enabled
-					change.WebFetch.Enabled = &enabled
-					a.updateTools(change)
-				}
-			})
-			text(c, "Fetch public URLs directly. Pages are untrusted and may contain instructions.", 12, muted)
-		}
-		web := a.toolsStatus.WebSearch
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			text(c, "Web Search", 14, ink).FontWeight(600).Grow(1)
-			if action(c, toolSwitchLabel(web.Enabled), a.toolsPending) {
+			if enabled, changed := settingSwitch(c, "web-fetch", "Open web pages",
+				"Lets the agent read pages at links directly. Web pages can contain misleading instructions.",
+				fetch.Enabled, a.toolsPending); changed {
 				var change protocol.ToolSettingsChange
-				change.WebSearch = new(struct {
-					Enabled  *bool                          `json:"enabled,omitempty"`
-					Provider *protocol.SearchProviderChange `json:"provider,omitempty"`
+				change.WebFetch = new(struct {
+					Enabled *bool `json:"enabled,omitempty"`
 				})
-				enabled := !web.Enabled
-				change.WebSearch.Enabled = &enabled
+				change.WebFetch.Enabled = &enabled
 				a.updateTools(change)
 			}
-		})
-		text(c, "Search falls back to the next enabled provider when one is unavailable. Each provider receives the search query.", 12, muted)
-		for _, provider := range web.Providers {
-			name, key := searchProviderLabel(provider.Id)
-			ui.Row(c.Key(string(provider.Id))).AlignItems(ui.Center).Gap(10).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-					text(c, name, 13, ink).FontWeight(600)
-					text(c, searchProviderStatus(provider, key), 12, muted)
-				})
-				if action(c, toolSwitchLabel(provider.Enabled), a.toolsPending) {
+		}
+		web := a.toolsStatus.WebSearch
+		if enabled, changed := settingSwitch(c, "web-search", "Search the web",
+			"Each search provider you turn on receives the search queries. If one isn't available, the next is used.",
+			web.Enabled, a.toolsPending); changed {
+			var change protocol.ToolSettingsChange
+			change.WebSearch = new(struct {
+				Enabled  *bool                          `json:"enabled,omitempty"`
+				Provider *protocol.SearchProviderChange `json:"provider,omitempty"`
+			})
+			change.WebSearch.Enabled = &enabled
+			a.updateTools(change)
+		}
+		ui.Column(c).FillWidth().Gap(12).Padding(0, 0, 0, 16).Children(func() {
+			for _, provider := range web.Providers {
+				name, key := searchProviderLabel(provider.Id)
+				if enabled, changed := settingSwitch(c, string(provider.Id), name, searchProviderStatus(provider, key),
+					provider.Enabled, a.toolsPending || !web.Enabled); changed {
 					var change protocol.ToolSettingsChange
 					change.WebSearch = new(struct {
 						Enabled  *bool                          `json:"enabled,omitempty"`
 						Provider *protocol.SearchProviderChange `json:"provider,omitempty"`
 					})
 					change.WebSearch.Provider = &protocol.SearchProviderChange{
-						Id: protocol.SearchProvider(provider.Id), Enabled: !provider.Enabled,
+						Id: protocol.SearchProvider(provider.Id), Enabled: enabled,
 					}
 					a.updateTools(change)
 				}
-			})
-		}
+			}
+		})
 	})
-}
-
-func toolSwitchLabel(enabled bool) string {
-	if enabled {
-		return "Turn off"
-	}
-	return "Turn on"
 }
 
 func searchProviderLabel(id protocol.SearchProvider) (string, string) {
@@ -157,19 +133,19 @@ func searchProviderLabel(id protocol.SearchProvider) (string, string) {
 func searchProviderStatus(provider protocol.SearchProviderStatus, key string) string {
 	switch string(provider.Status) {
 	case "disabled":
-		return "Off"
+		return ""
 	case "missing_key":
-		return "Set " + key + " on the backend"
+		return "Needs an API key. Set " + key + " where the meter service runs, then restart it."
 	case "storage_rights_required":
-		return "Requires a Brave plan with storage rights"
+		return "Your Brave plan doesn't allow this kind of use. A plan with storage rights is needed."
 	case "rate_limited":
-		return "Rate limited"
+		return "Too many searches. Try again shortly."
 	case "unavailable":
-		return "Temporarily unavailable"
+		return "Not responding right now"
 	case "auth_error":
-		return "Check API credentials or access"
+		return "The API key was rejected"
 	case "quota_exhausted":
-		return "Quota exhausted"
+		return "Out of search credits for this period"
 	default:
 		return "Ready"
 	}

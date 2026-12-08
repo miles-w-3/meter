@@ -226,7 +226,7 @@ func (a *app) finishDictation(id uuid.UUID, recording *dictationRecording, resul
 	}
 	if err != nil {
 		p.draft = recording.base
-		p.notice = fmt.Sprintf("Dictation failed: %v", err)
+		p.notice = fmt.Sprintf("Dictation didn't work: %v", err)
 		return
 	}
 	p.draft = dictationDraft(recording.base, result)

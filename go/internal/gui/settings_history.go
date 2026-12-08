@@ -6,14 +6,13 @@ import (
 )
 
 func (a *app) historySettingsPanel(c *ui.Context) {
-	ui.Column(c).Fill().Gap(12).Children(func() {
-		text(c, "History Search", 16, ink).FontWeight(650)
+	settingsPage(c, "History search", func() {
 		if !a.backendOnline {
-			text(c, "Backend unavailable", 13, muted)
+			text(c, "Service unavailable", 13, muted)
 			return
 		}
 		if a.toolsError != "" {
-			text(c, clean(a.toolsError), 12, warning)
+			noticeLine(c, a.toolsError)
 		}
 		if !a.toolsLoaded || a.toolsStatus.HistoryTools == nil {
 			message := "History search settings unavailable"
@@ -23,12 +22,11 @@ func (a *app) historySettingsPanel(c *ui.Context) {
 			text(c, message, 13, muted)
 			return
 		}
-		previous := *a.toolsStatus.HistoryTools
-		enabled := previous
-		ui.Checkbox(c, &enabled, "Allow agents to search and read history").Disabled(a.toolsPending)
-		if enabled != previous {
+		enabled, changed := settingSwitch(c, "history-tools", "Allow agents to search and read history",
+			"Agents can look up earlier messages and tool results in this conversation or its project. Lookups add excerpts to the model's context.",
+			*a.toolsStatus.HistoryTools, a.toolsPending)
+		if changed {
 			a.updateTools(protocol.ToolSettingsChange{HistoryTools: &enabled})
 		}
-		text(c, "Agents can look up earlier messages and tool results in the current conversation or its project. A lookup adds excerpts to the conversation with the model.", 12, muted)
 	})
 }

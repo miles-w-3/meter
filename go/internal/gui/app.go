@@ -30,6 +30,7 @@ var menuIcon []byte
 
 type pane struct {
 	screenWatch        screenWatchState
+	queueConfirm       string
 	backgroundExpanded bool
 	backgroundDetail   string
 	backgroundJobs     []client.BackgroundJob
@@ -154,6 +155,7 @@ type app struct {
 	backendOnline                     bool
 	settingsSection                   string
 	themeChoice                       int
+	connectionAdvanced                bool
 	themeError                        string
 	dictationEngineLoaded             bool
 	dictationEngineDraft              string
@@ -969,7 +971,7 @@ func (a *app) send(p *pane, id string, mode protocol.SubmitInputMode, retry bool
 			}
 			p.notice = err.Error()
 			if p.submission.Uncertain() {
-				p.notice = "Submission outcome unknown"
+				p.notice = "Couldn't confirm your message was sent."
 			} else if p.draft == "" && len(p.images) == 0 {
 				p.restoreSubmission()
 			} else {
@@ -1002,7 +1004,7 @@ func (a *app) abort(p *pane, id, target string) {
 	go func() {
 		err := a.api.Abort(a.ctx, id, target)
 		a.update(func() {
-			p.notice = "Abort requested"
+			p.notice = "Stopping…"
 			if err != nil {
 				p.notice = err.Error()
 			}

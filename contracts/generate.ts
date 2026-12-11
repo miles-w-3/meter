@@ -106,7 +106,7 @@ const spec = {
     } },
     "/v1/conversations/{id}/messages": { parameters: [id], post: operation("SubmitMessage", "SubmitInput", "202", "Receipt") },
     "/v1/conversations/{id}/fork-messages": { parameters: [id], post: operation("ForkAndSubmitMessage", "ForkInput", "202", "ForkReceipt") },
-    "/v1/conversations/{id}/queue/{submission}": { parameters: [id, { in: "path", name: "submission", required: true, schema: { type: "string" } }], delete: { operationId: "DeleteQueuedMonitor", responses: { "204": { description: "Queued monitor messages deleted" }, ...failures } } },
+    "/v1/conversations/{id}/queue/{submission}": { parameters: [id, { in: "path", name: "submission", required: true, schema: { type: "string" } }], delete: { operationId: "DiscardBackground", responses: { "204": { description: "Discard notices for the job identified by a queue item, or all background notices with submission=background" }, ...failures } } },
     "/v1/conversations/{id}/queue/{submission}/recall": { parameters: [id, { in: "path", name: "submission", required: true, schema: { type: "string" } }], post: { operationId: "RecallQueued", responses: { "200": response("Recalled", "RecalledMessage"), ...failures } } },
     "/v1/conversations/{id}/queue/{submission}/steer": { parameters: [id, { in: "path", name: "submission", required: true, schema: { type: "string" } }], post: { operationId: "SteerQueued", responses: { "202": { description: "Steering" }, ...failures } } },
     "/v1/conversations/{id}/abort": { parameters: [id], post: operation("AbortRun", "AbortInput", "202") },

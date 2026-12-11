@@ -56,146 +56,183 @@ func queuedMessages(c *ui.Context, a *app, p *pane, conversation string) {
 		return
 	}
 	items := *p.state.Current.Queued
+	groups := groupQueued(items)
+	jobs := make(map[string]bool)
+	for _, g := range groups {
+		if g.items[0].Background != nil {
+			jobs[g.items[0].Background.JobId] = true
+		}
+	}
+	count := len(jobs)
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
-		for _, group := range groupQueued(items) {
-			group := group
-			queued := group.items[0]
-			if queued.Background != nil {
-				background := queued.Background
-				ui.Column(c.Key("background:"+queued.Id)).FillWidth().MinWidth(0).Padding(7, 10).Radius(8).Background(panel).Children(func() {
-					label := "Background update"
-					if background.Mode != nil && *background.Mode == "monitor" {
-						label = "Monitor update"
-					}
-					if background.Notice == "exit" {
-						label = "Background task finished"
-					}
-					if background.Label != "" {
-						label += " · " + clean(background.Label)
-					}
-					if len(group.items) > 1 {
-						label += " · " + plural(len(group.items), "update", "updates")
-					}
-					ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
-						button := ui.ButtonBase(c.Key("expand")).Label("Toggle " + label).Grow(1).MinWidth(0).MinHeight(24).AlignItems(ui.Center).Radius(5)
-						if button.Hovered() {
-							button.Background(highlight)
-						}
-						button.Gap(6).Children(func() {
-							ui.Icon(c, disclosureIcon(p.queueExpanded[queued.Id])).Size(14, 14).Shrink(0).TextColor(muted)
-							text(c, label, 11, muted).Grow(1).MinWidth(0).SingleLine()
-						})
-						if button.Clicked() {
-							if p.queueExpanded == nil {
-								p.queueExpanded = make(map[string]bool)
-							}
-							p.queueExpanded[queued.Id] = !p.queueExpanded[queued.Id]
-						}
-						if background.Mode != nil && *background.Mode == "monitor" {
-							remove := ui.ButtonBase(c).Label("Discard queued monitor updates").Tooltip("Discard queued updates from this monitor").Size(26, 26).Shrink(0).Radius(5).Background(highlight).Center().Disabled(!p.connected || p.queuePending != "")
-							remove.Children(func() { ui.Icon(c, discardIcon).Size(14, 14).TextColor(ink) })
-							if remove.Clicked() {
-								a.deleteQueuedMonitor(p, conversation, queued)
-							}
-						}
-					})
-					if p.queueExpanded[queued.Id] {
-						limit := min(len(group.items), 6)
-						for _, item := range group.items[:limit] {
-							text(c, clean(queuedBackgroundText(item)), 12, ink).FillWidth().Padding(4, 0, 0, 14)
-						}
-						if len(group.items) > limit {
-							text(c, plural(len(group.items)-limit, "more update", "more updates"), 11, muted).Padding(4, 0, 0, 14)
-						}
-					} else {
-						preview := strings.Split(clean(queuedBackgroundText(group.items[len(group.items)-1])), "\n")[0]
-						text(c, preview, 12, ink).FillWidth().SingleLine().Padding(1, 0, 0, 14)
-					}
+		if count > 1 {
+			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+				toggle := ui.ButtonBase(c).Label("Toggle background results").Grow(1).MinHeight(26).AlignItems(ui.Center).Gap(6)
+				toggle.Children(func() {
+					ui.Icon(c, disclosureIcon(p.queueExpanded["background"])).Size(14, 14).TextColor(muted)
+					text(c, "Background results · "+plural(count, "job", "jobs"), 12, ink)
 				})
-				continue
-			}
-			hasLater := false
-			for _, later := range items[group.firstIndex+1:] {
-				if later.Background == nil {
-					hasLater = true
-					break
+				if toggle.Clicked() {
+					if p.queueExpanded == nil {
+						p.queueExpanded = make(map[string]bool)
+					}
+					p.queueExpanded["background"] = !p.queueExpanded["background"]
 				}
-			}
-			ui.Row(c.Key(queued.Id)).FillWidth().MinWidth(0).Gap(8).Padding(7, 10).Radius(8).Background(panel).AlignItems(ui.Center).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-					label := "Queued"
-					if queued.Mode == "steer" {
-						label = "Steering the current reply"
-					}
-					text(c, label, 11, muted)
-					content := queued.Text
-					if queued.Images > 0 {
-						content += "  ·  " + plural(queued.Images, "image", "images")
-					}
-					text(c, clean(content), 13, ink).FillWidth()
-				})
-				if queued.Mode == "followUp" {
-					button := ui.ButtonBase(c).Label("Steer queued message").Tooltip("Send now to steer the current reply").Padding(5, 9).Shrink(0).Radius(6).Background(highlight).Disabled(!p.connected || p.state.Current.Status != "running" || p.queuePending != "")
-					button.Children(func() { text(c, "Steer", 12, ink) })
-					if button.Clicked() {
-						go func() {
-							err := a.api.SteerQueued(a.ctx, conversation, queued.Id)
-							a.update(func() {
-								if err != nil {
-									p.notice = err.Error()
-								}
-							})
-						}()
-					}
-				}
-				label := "Move back to the message box"
-				if hasLater {
-					label = "Move back to the message box and discard later queued messages"
-				}
-				button := ui.ButtonBase(c).Label(label).Tooltip(label).Size(28, 28).Shrink(0).Radius(6).Background(highlight).Center().Disabled(!p.connected || p.queuePending != "")
-				button.Children(func() { ui.Icon(c, returnIcon).Size(15, 15).TextColor(ink) })
-				if button.Clicked() {
-					if hasLater {
-						p.queueConfirm = queued.Id
-					} else {
-						a.recallQueued(p, conversation, queued, false)
-					}
+				if action(c, "Discard all background results", !p.connected || p.queuePending != "") {
+					a.discardBackground(p, conversation, "background")
 				}
 			})
-			if p.queueConfirm == queued.Id {
-				open := true
-				ui.Modal(c.Key("queue-confirm"), &open, func() {
-					ui.Column(c).Width(360).Gap(12).Children(func() {
-						pageTitle(c, "Discard later messages?")
-						text(c, "This message goes back to the message box, and the messages queued after it are removed.", 13, muted)
-						ui.Row(c).Gap(6).Justify(ui.End).Children(func() {
-							if action(c, "Cancel", false) {
-								open = false
-							}
-							if action(c, "Move back and discard", !p.connected || p.queuePending != "") {
-								open = false
-								a.recallQueued(p, conversation, queued, true)
-							}
-						})
-					})
-				})
-				if !open {
-					p.queueConfirm = ""
-				}
-			}
 		}
+		ui.Scroll(c).FillWidth().MaxHeight(230).Children(func() {
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
+				a.queueRows(c, p, conversation, items, groups, count > 1 && !p.queueExpanded["background"])
+			})
+		})
 	})
 }
 
-func (a *app) deleteQueuedMonitor(p *pane, conversation string, queued protocol.QueuedMessage) {
-	if p.queuePending != "" || !p.connected || queued.Background == nil || queued.Background.Mode == nil || *queued.Background.Mode != "monitor" {
+func (a *app) queueRows(c *ui.Context, p *pane, conversation string, items []protocol.QueuedMessage, groups []queuedGroup, collapsed bool) {
+	for _, group := range groups {
+		group := group
+		queued := group.items[0]
+		if queued.Background != nil {
+			if collapsed {
+				continue
+			}
+			background := queued.Background
+			ui.Column(c.Key("background:"+queued.Id)).FillWidth().MinWidth(0).Padding(7, 10).Radius(8).Background(panel).Children(func() {
+				label := "Background update"
+				if background.Mode != nil && *background.Mode == "monitor" {
+					label = "Monitor update"
+				}
+				if background.Notice == "exit" {
+					label = "Background task finished"
+				}
+				if background.Label != "" {
+					label += " · " + clean(background.Label)
+				}
+				if len(group.items) > 1 {
+					label += " · " + plural(len(group.items), "update", "updates")
+				}
+				ui.Row(c).FillWidth().Gap(4).AlignItems(ui.Center).Children(func() {
+					button := ui.ButtonBase(c.Key("expand")).Label("Toggle " + label).Grow(1).MinWidth(0).MinHeight(24).AlignItems(ui.Center).Radius(5)
+					if button.Hovered() {
+						button.Background(highlight)
+					}
+					button.Gap(6).Children(func() {
+						ui.Icon(c, disclosureIcon(p.queueExpanded[queued.Id])).Size(14, 14).Shrink(0).TextColor(muted)
+						text(c, label, 11, muted).Grow(1).MinWidth(0).SingleLine()
+					})
+					if button.Clicked() {
+						if p.queueExpanded == nil {
+							p.queueExpanded = make(map[string]bool)
+						}
+						p.queueExpanded[queued.Id] = !p.queueExpanded[queued.Id]
+					}
+					{
+						remove := ui.ButtonBase(c).Label("Discard queued job results").Tooltip("Discard pending results from this job").Size(26, 26).Shrink(0).Radius(5).Background(highlight).Center().Disabled(!p.connected || p.queuePending != "")
+						remove.Children(func() { ui.Icon(c, discardIcon).Size(14, 14).TextColor(ink) })
+						if remove.Clicked() {
+							a.discardBackground(p, conversation, queued.Id)
+						}
+					}
+				})
+				if p.queueExpanded[queued.Id] {
+					limit := min(len(group.items), 6)
+					for _, item := range group.items[:limit] {
+						text(c, clean(queuedBackgroundText(item)), 12, ink).FillWidth().Padding(4, 0, 0, 14)
+					}
+					if len(group.items) > limit {
+						text(c, plural(len(group.items)-limit, "more update", "more updates"), 11, muted).Padding(4, 0, 0, 14)
+					}
+				} else {
+					preview := strings.Split(clean(queuedBackgroundText(group.items[len(group.items)-1])), "\n")[0]
+					text(c, preview, 12, ink).FillWidth().SingleLine().Padding(1, 0, 0, 14)
+				}
+			})
+			continue
+		}
+		hasLater := false
+		for _, later := range items[group.firstIndex+1:] {
+			if later.Background == nil {
+				hasLater = true
+				break
+			}
+		}
+		ui.Row(c.Key(queued.Id)).FillWidth().MinWidth(0).Gap(8).Padding(7, 10).Radius(8).Background(panel).AlignItems(ui.Center).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				label := "Queued"
+				if queued.Mode == "steer" {
+					label = "Steering the current reply"
+				}
+				text(c, label, 11, muted)
+				content := queued.Text
+				if queued.Images > 0 {
+					content += "  ·  " + plural(queued.Images, "image", "images")
+				}
+				text(c, clean(content), 13, ink).FillWidth()
+			})
+			if queued.Mode == "followUp" {
+				button := ui.ButtonBase(c).Label("Steer queued message").Tooltip("Send now to steer the current reply").Padding(5, 9).Shrink(0).Radius(6).Background(highlight).Disabled(!p.connected || p.state.Current.Status != "running" || p.queuePending != "")
+				button.Children(func() { text(c, "Steer", 12, ink) })
+				if button.Clicked() {
+					go func() {
+						err := a.api.SteerQueued(a.ctx, conversation, queued.Id)
+						a.update(func() {
+							if err != nil {
+								p.notice = err.Error()
+							}
+						})
+					}()
+				}
+			}
+			label := "Move back to the message box"
+			if hasLater {
+				label = "Move back to the message box and discard later queued messages"
+			}
+			button := ui.ButtonBase(c).Label(label).Tooltip(label).Size(28, 28).Shrink(0).Radius(6).Background(highlight).Center().Disabled(!p.connected || p.queuePending != "")
+			button.Children(func() { ui.Icon(c, returnIcon).Size(15, 15).TextColor(ink) })
+			if button.Clicked() {
+				if hasLater {
+					p.queueConfirm = queued.Id
+				} else {
+					a.recallQueued(p, conversation, queued, false)
+				}
+			}
+		})
+		if p.queueConfirm == queued.Id {
+			open := true
+			ui.Modal(c.Key("queue-confirm"), &open, func() {
+				ui.Column(c).Width(360).Gap(12).Children(func() {
+					pageTitle(c, "Discard later messages?")
+					text(c, "This message goes back to the message box, and the messages queued after it are removed.", 13, muted)
+					ui.Row(c).Gap(6).Justify(ui.End).Children(func() {
+						if action(c, "Cancel", false) {
+							open = false
+						}
+						if action(c, "Move back and discard", !p.connected || p.queuePending != "") {
+							open = false
+							a.recallQueued(p, conversation, queued, true)
+						}
+					})
+				})
+			})
+			if !open {
+				p.queueConfirm = ""
+			}
+		}
+	}
+}
+
+func (a *app) discardBackground(p *pane, conversation, id string) {
+	if p.queuePending != "" || !p.connected || id == "" {
 		return
 	}
-	p.queuePending = queued.Id
+	p.queuePending = id
 	go func() {
-		err := a.api.DeleteQueuedMonitor(a.ctx, conversation, queued.Id)
-		if err != nil && client.Uncertain(err) {
-			err = a.api.DeleteQueuedMonitor(a.ctx, conversation, queued.Id)
+		err := a.api.DiscardBackground(a.ctx, conversation, id)
+		if id != "background" && err != nil && client.Uncertain(err) {
+			err = a.api.DiscardBackground(a.ctx, conversation, id)
 		}
 		a.update(func() {
 			p.queuePending = ""
@@ -203,7 +240,7 @@ func (a *app) deleteQueuedMonitor(p *pane, conversation string, queued protocol.
 				p.notice = err.Error()
 				return
 			}
-			delete(p.queueExpanded, queued.Id)
+			delete(p.queueExpanded, id)
 			p.notice = ""
 		})
 	}()

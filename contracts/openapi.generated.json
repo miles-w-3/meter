@@ -2267,10 +2267,10 @@
         }
       ],
       "delete": {
-        "operationId": "DeleteQueuedMonitor",
+        "operationId": "DiscardBackground",
         "responses": {
           "204": {
-            "description": "Queued monitor messages deleted"
+            "description": "Discard notices for the job identified by a queue item, or all background notices with submission=background"
           },
           "400": {
             "description": "Invalid request",

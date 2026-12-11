@@ -1524,8 +1524,8 @@ type ClientInterface interface {
 	// GetHistoricalPath performs a GET /v1/conversations/{id}/path (the `GetHistoricalPath` operationId) request.
 	GetHistoricalPath(ctx context.Context, id string, params *GetHistoricalPathParams, reqEditors ...RequestEditorFn) (*http.Response, error)
 
-	// DeleteQueuedMonitor performs a DELETE /v1/conversations/{id}/queue/{submission} (the `DeleteQueuedMonitor` operationId) request.
-	DeleteQueuedMonitor(ctx context.Context, id string, submission string, reqEditors ...RequestEditorFn) (*http.Response, error)
+	// DiscardBackground performs a DELETE /v1/conversations/{id}/queue/{submission} (the `DiscardBackground` operationId) request.
+	DiscardBackground(ctx context.Context, id string, submission string, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// RecallQueued performs a POST /v1/conversations/{id}/queue/{submission}/recall (the `RecallQueued` operationId) request.
 	RecallQueued(ctx context.Context, id string, submission string, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1934,9 +1934,9 @@ func (c *Client) GetHistoricalPath(ctx context.Context, id string, params *GetHi
 	return c.Client.Do(req)
 }
 
-// DeleteQueuedMonitor performs a DELETE /v1/conversations/{id}/queue/{submission} (the `DeleteQueuedMonitor` operationId) request.
-func (c *Client) DeleteQueuedMonitor(ctx context.Context, id string, submission string, reqEditors ...RequestEditorFn) (*http.Response, error) {
-	req, err := NewDeleteQueuedMonitorRequest(c.Server, id, submission)
+// DiscardBackground performs a DELETE /v1/conversations/{id}/queue/{submission} (the `DiscardBackground` operationId) request.
+func (c *Client) DiscardBackground(ctx context.Context, id string, submission string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewDiscardBackgroundRequest(c.Server, id, submission)
 	if err != nil {
 		return nil, err
 	}
@@ -3060,8 +3060,8 @@ func NewGetHistoricalPathRequest(server string, id string, params *GetHistorical
 	return req, nil
 }
 
-// NewDeleteQueuedMonitorRequest constructs an http.Request for the DeleteQueuedMonitor method
-func NewDeleteQueuedMonitorRequest(server string, id string, submission string) (*http.Request, error) {
+// NewDiscardBackgroundRequest constructs an http.Request for the DiscardBackground method
+func NewDiscardBackgroundRequest(server string, id string, submission string) (*http.Request, error) {
 	var err error
 
 	var pathParam0 string
@@ -4016,10 +4016,10 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	GetHistoricalPathWithResponse(ctx context.Context, id string, params *GetHistoricalPathParams, reqEditors ...RequestEditorFn) (*GetHistoricalPathResponse, error)
 
-	// DeleteQueuedMonitorWithResponse performs a DELETE /v1/conversations/{id}/queue/{submission} (the `DeleteQueuedMonitor` operationId) request.
+	// DiscardBackgroundWithResponse performs a DELETE /v1/conversations/{id}/queue/{submission} (the `DiscardBackground` operationId) request.
 	//
 	// Returns a wrapper object for the known response body format(s).
-	DeleteQueuedMonitorWithResponse(ctx context.Context, id string, submission string, reqEditors ...RequestEditorFn) (*DeleteQueuedMonitorResponse, error)
+	DiscardBackgroundWithResponse(ctx context.Context, id string, submission string, reqEditors ...RequestEditorFn) (*DiscardBackgroundResponse, error)
 
 	// RecallQueuedWithResponse performs a POST /v1/conversations/{id}/queue/{submission}/recall (the `RecallQueued` operationId) request.
 	//
@@ -5269,7 +5269,7 @@ func (r GetHistoricalPathResponse) ContentType() string {
 	return ""
 }
 
-type DeleteQueuedMonitorResponse struct {
+type DiscardBackgroundResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
 	// JSON400 the response for an HTTP 400 `application/json` response
@@ -5283,32 +5283,32 @@ type DeleteQueuedMonitorResponse struct {
 }
 
 // GetJSON400 returns the response for an HTTP 400 `application/json` response
-func (r DeleteQueuedMonitorResponse) GetJSON400() *Problem {
+func (r DiscardBackgroundResponse) GetJSON400() *Problem {
 	return r.JSON400
 }
 
 // GetJSON404 returns the response for an HTTP 404 `application/json` response
-func (r DeleteQueuedMonitorResponse) GetJSON404() *Problem {
+func (r DiscardBackgroundResponse) GetJSON404() *Problem {
 	return r.JSON404
 }
 
 // GetJSON409 returns the response for an HTTP 409 `application/json` response
-func (r DeleteQueuedMonitorResponse) GetJSON409() *Problem {
+func (r DiscardBackgroundResponse) GetJSON409() *Problem {
 	return r.JSON409
 }
 
 // GetJSON500 returns the response for an HTTP 500 `application/json` response
-func (r DeleteQueuedMonitorResponse) GetJSON500() *Problem {
+func (r DiscardBackgroundResponse) GetJSON500() *Problem {
 	return r.JSON500
 }
 
 // GetBody returns the raw response body bytes
-func (r DeleteQueuedMonitorResponse) GetBody() []byte {
+func (r DiscardBackgroundResponse) GetBody() []byte {
 	return r.Body
 }
 
 // Status returns HTTPResponse.Status
-func (r DeleteQueuedMonitorResponse) Status() string {
+func (r DiscardBackgroundResponse) Status() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Status
 	}
@@ -5316,7 +5316,7 @@ func (r DeleteQueuedMonitorResponse) Status() string {
 }
 
 // StatusCode returns HTTPResponse.StatusCode
-func (r DeleteQueuedMonitorResponse) StatusCode() int {
+func (r DiscardBackgroundResponse) StatusCode() int {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.StatusCode
 	}
@@ -5324,7 +5324,7 @@ func (r DeleteQueuedMonitorResponse) StatusCode() int {
 }
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
-func (r DeleteQueuedMonitorResponse) ContentType() string {
+func (r DiscardBackgroundResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -6952,15 +6952,15 @@ func (c *ClientWithResponses) GetHistoricalPathWithResponse(ctx context.Context,
 	return ParseGetHistoricalPathResponse(rsp)
 }
 
-// DeleteQueuedMonitorWithResponse performs a DELETE /v1/conversations/{id}/queue/{submission} (the `DeleteQueuedMonitor` operationId) request.
+// DiscardBackgroundWithResponse performs a DELETE /v1/conversations/{id}/queue/{submission} (the `DiscardBackground` operationId) request.
 //
 // Returns a wrapper object for the known response body format(s).
-func (c *ClientWithResponses) DeleteQueuedMonitorWithResponse(ctx context.Context, id string, submission string, reqEditors ...RequestEditorFn) (*DeleteQueuedMonitorResponse, error) {
-	rsp, err := c.DeleteQueuedMonitor(ctx, id, submission, reqEditors...)
+func (c *ClientWithResponses) DiscardBackgroundWithResponse(ctx context.Context, id string, submission string, reqEditors ...RequestEditorFn) (*DiscardBackgroundResponse, error) {
+	rsp, err := c.DiscardBackground(ctx, id, submission, reqEditors...)
 	if err != nil {
 		return nil, err
 	}
-	return ParseDeleteQueuedMonitorResponse(rsp)
+	return ParseDiscardBackgroundResponse(rsp)
 }
 
 // RecallQueuedWithResponse performs a POST /v1/conversations/{id}/queue/{submission}/recall (the `RecallQueued` operationId) request.
@@ -8153,15 +8153,15 @@ func ParseGetHistoricalPathResponse(rsp *http.Response) (*GetHistoricalPathRespo
 	return response, nil
 }
 
-// ParseDeleteQueuedMonitorResponse parses an HTTP response from a DeleteQueuedMonitorWithResponse call
-func ParseDeleteQueuedMonitorResponse(rsp *http.Response) (*DeleteQueuedMonitorResponse, error) {
+// ParseDiscardBackgroundResponse parses an HTTP response from a DiscardBackgroundWithResponse call
+func ParseDiscardBackgroundResponse(rsp *http.Response) (*DiscardBackgroundResponse, error) {
 	bodyBytes, err := io.ReadAll(rsp.Body)
 	defer func() { _ = rsp.Body.Close() }()
 	if err != nil {
 		return nil, err
 	}
 
-	response := &DeleteQueuedMonitorResponse{
+	response := &DiscardBackgroundResponse{
 		Body:         bodyBytes,
 		HTTPResponse: rsp,
 	}

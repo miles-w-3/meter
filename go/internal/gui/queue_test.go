@@ -96,7 +96,7 @@ func TestGroupBackgroundQueuePreservesOrderAndUserControls(t *testing.T) {
 	if _, found := driver.Find("Steer queued message"); !found {
 		t.Fatal("user follow-up controls missing")
 	}
-	if _, found := driver.Find("Discard queued monitor updates"); !found {
+	if _, found := driver.Find("Discard queued job results"); !found {
 		t.Fatal("monitor delete control missing")
 	}
 	// The event-only view must not expose controls for editing user messages.
@@ -108,5 +108,31 @@ func TestGroupBackgroundQueuePreservesOrderAndUserControls(t *testing.T) {
 	}
 	if _, found := driver.Find("Move back to the message box"); found {
 		t.Fatal("monitor exposed recall control")
+	}
+}
+
+func TestQueuedExitResults(t *testing.T) {
+	mode := protocol.QueuedBackgroundMode("exit")
+	items := []protocol.QueuedMessage{
+		{Id: "1", Background: &protocol.QueuedBackground{JobId: "a", Mode: &mode, Notice: "exit"}},
+		{Id: "2", Background: &protocol.QueuedBackground{JobId: "b", Mode: &mode, Notice: "exit"}},
+		{Id: "3", Mode: "followUp", Text: "keep this"},
+	}
+	p := &pane{connected: true}
+	p.state.Current = protocol.ConversationView{Status: "failed", Queued: &items}
+	driver := ui.NewTester(func(c *ui.Context) { queuedMessages(c, &app{}, p, "1") }, 600, 500)
+	driver.Frame()
+	if _, ok := driver.Find("Discard all background results"); !ok || !driver.HasText("keep this") {
+		t.Fatal("missing user message or discard-all control")
+	}
+	if _, ok := driver.Find("Discard queued job results"); ok {
+		t.Fatal("results should start collapsed")
+	}
+	if err := driver.Click("Toggle background results"); err != nil {
+		t.Fatal(err)
+	}
+	driver.Frame()
+	if _, ok := driver.Find("Discard queued job results"); !ok {
+		t.Fatal("missing exit dismissal")
 	}
 }

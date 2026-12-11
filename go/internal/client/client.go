@@ -323,8 +323,8 @@ func (c *Client) RecallQueued(ctx context.Context, id, submission string) (proto
 	return protocol.RecalledMessage{}, responseError(res.StatusCode(), res.GetBody())
 }
 
-func (c *Client) DeleteQueuedMonitor(ctx context.Context, id, submission string) error {
-	res, err := c.api.DeleteQueuedMonitorWithResponse(ctx, id, submission)
+func (c *Client) DiscardBackground(ctx context.Context, id, submission string) error {
+	res, err := c.api.DiscardBackgroundWithResponse(ctx, id, submission)
 	if err != nil {
 		return err
 	}

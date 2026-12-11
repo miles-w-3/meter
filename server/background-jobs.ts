@@ -50,9 +50,11 @@ const MAX_JOBS = 8;
 export class BackgroundJobs {
   private readonly records = new Map<string, RecordState>();
   private disposed = false;
-  private readonly notify: (notice: BackgroundNotice) => void;
+  private readonly tails = new Map<string, Promise<void>>();
+  private readonly notify: (notice: BackgroundNotice) => unknown;
+  pending(id: string) { return this.tails.get(id) ?? Promise.resolve(); }
   private readonly exitHook = () => { for (const record of this.records.values()) if (!record.job.endedAt) this.kill(record.child.pid, "SIGKILL"); };
-  constructor(notify: (notice: BackgroundNotice) => void = () => {}) { this.notify = notify; process.on("exit", this.exitHook); }
+  constructor(notify: (notice: BackgroundNotice) => unknown = () => {}) { this.notify = notify; process.on("exit", this.exitHook); }
 
   list(conversationId: string): BackgroundJob[] {
     return [...this.records.values()].filter(r => r.job.conversationId === conversationId).map(r => ({ ...r.job }));
@@ -119,6 +121,7 @@ export class BackgroundJobs {
 
   async dispose(): Promise<void> {
     this.disposed = true;
+    await Promise.all(this.tails.values());
     await Promise.all([...this.records.values()].filter(r => !r.job.endedAt).map(r => this.stop(r.job.conversationId, r.job.id)));
     process.off("exit", this.exitHook);
   }
@@ -127,7 +130,13 @@ export class BackgroundJobs {
     if (!pid) return;
     try { process.kill(-pid, signal); } catch { /* already gone */ }
   }
-  private emit(notice: BackgroundNotice): void { try { this.notify(notice); } catch { /* consumer failure must not affect supervision */ } }
+  private emit(notice: BackgroundNotice): void {
+    const id = notice.job.conversationId;
+    const next = this.pending(id).then(async () => { await this.notify(notice); })
+      .catch(error => console.error("Background notification failed:", error));
+    this.tails.set(id, next);
+    void next.then(() => { if (this.tails.get(id) === next) this.tails.delete(id); });
+  }
   private appendOutput(r: RecordState, text: string): void { r.job.output = (r.job.output + text).slice(-MAX_OUTPUT); }
   private stdout(r: RecordState, text: string): void {
     if (!text) return;

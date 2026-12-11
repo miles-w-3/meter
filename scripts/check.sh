@@ -37,6 +37,7 @@ node scripts/search-test.mjs
 node scripts/code-search-test.mjs
 node scripts/history-test.mjs
 node --test server/background-jobs.test.ts
+node scripts/background-queue-test.mjs
 node scripts/background-integration.mjs
 node scripts/tool-clock-test.mjs
 node scripts/web-fetch-test.mjs

@@ -1,3 +1,4 @@
+import { results as backgroundResults } from "./background-queue.ts";
 import { mermaidCatalogTool } from "./tools/mermaid-catalog.ts";
 import { codeSearchTools } from "./tools/code-search.ts";
 import { historyTools, type HistoryOptions } from "./tools/history.ts";
@@ -40,6 +41,12 @@ function fixtureProvider() {
     const results = messages.filter((message) => message.role === "toolResult");
     const preview = /^fixture:mermaid:(tiny|wide|tall|square|wide-data)$/.exec(prompt.trim());
     if (preview) return fauxAssistantMessage([fauxText(mermaidPreview[preview[1]])]);
+    if (prompt === "fixture:background-collect") {
+      if (!results.length) return tool("bg_run", { command: "echo completed", label: "test" });
+      if (results.length === 1) return tool("bash", { command: "sleep 0.3" });
+      if (results.length === 2) return tool("bg_output", { collect: true });
+      return answer();
+    }
     if (prompt === "fixture:background-queue" || prompt === "fixture:background-queue-preview") {
       const previewQueue = prompt === "fixture:background-queue-preview";
       if (!results.length) return tool("bg_run", { command: previewQueue ? "echo 'CI started'; sleep 2; echo 'Tests running'; sleep 2; echo 'Integration test failed'; sleep 90" : "sleep 2; echo 'queued CI event'; sleep 30", label: "Queued CI", mode: "monitor" });
@@ -408,32 +415,6 @@ export async function recallQueued(conversation: Conversation, submission: strin
   }, context);
 }
 
-export async function deleteQueuedMonitor(conversation: Conversation, submission: string) {
-  return conversation.commit(async (tx) => {
-    const inbox = await tx.doc(InboxDoc, conversation.id);
-    const target = inbox.items.find((item) => String(item.id) === submission);
-    const targetData = target?.entry?.kind === "meter.background" &&
-      target.entry.data && typeof target.entry.data === "object" && !Array.isArray(target.entry.data)
-      ? target.entry.data as Record<string, unknown>
-      : undefined;
-    const jobId = typeof targetData?.jobId === "string" ? targetData.jobId : undefined;
-    if (jobId === undefined || targetData?.mode !== "monitor") return 0;
-    let removed = 0;
-    for (let i = inbox.items.length - 1; i >= 0; i--) {
-      const item = inbox.items[i];
-      const data = item.entry?.kind === "meter.background" &&
-        item.entry.data && typeof item.entry.data === "object" && !Array.isArray(item.entry.data)
-        ? item.entry.data as Record<string, unknown>
-        : undefined;
-      if (data?.jobId !== jobId || data.mode !== "monitor") continue;
-      inbox.items.splice(i, 1);
-      tx.settleSubmission(item.id, { status: "unanswered", reason: "deleted_by_user" });
-      removed++;
-    }
-    return removed;
-  }, context);
-}
-
 export async function steerQueued(conversation: Conversation, submission: string) {
   return conversation.commit(async (tx) => {
     const live = await tx.doc(LiveDoc, conversation.id);
@@ -663,17 +644,17 @@ export function project(value: ConversationView, projections = new EntryProjecti
     partial: partial ? clip(partial) : null, partialBlocks,
     entries: projected,
     queued: ((value.docs["pi.inbox"] as InboxState | undefined)?.items ?? [])
-      .filter((item) => item.mode !== "write").map((item) => {
+      .filter((item) => item.mode !== "write").flatMap((item): {
+        id: string; mode: "followUp" | "steer"; text: string; images: number;
+        background?: Omit<ReturnType<typeof backgroundResults>[number], "id" | "text">;
+      }[] => {
+        const notices = backgroundResults(item);
+        if (notices.length) return notices.map(({ id, text, ...background }) => ({
+          id, mode: item.mode, text: clip(text, 2000), images: 0, background,
+        }));
         const blocks = typeof item.content === "string" ? [] : item.content;
         const text = typeof item.content === "string" ? item.content : blocks.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
-        const data = item.entry?.kind === "meter.background" && item.entry.data && typeof item.entry.data === "object" && !Array.isArray(item.entry.data) ? item.entry.data : undefined;
-        const background = data ? {
-          jobId: typeof data.jobId === "string" ? data.jobId : "",
-          label: typeof data.label === "string" ? data.label : "Background job",
-          notice: data.notice === "exit" ? "exit" as const : "output" as const,
-          mode: data.mode === "monitor" || data.mode === "exit" ? data.mode : undefined,
-        } : undefined;
-        return { id: String(item.id), mode: item.mode, text: clip(text, 2_000), images: blocks.filter((block) => block.type === "image").length, background };
+        return [{ id: String(item.id), mode: item.mode, text: clip(text, 2_000), images: blocks.filter((block) => block.type === "image").length }];
       }),
     tools: live?.tools?.slice(0, 24).map((slot) => ({
       callId: slot.callId, taskId: slot.taskId === undefined ? undefined : String(slot.taskId),

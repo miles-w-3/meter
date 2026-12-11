@@ -4263,6 +4263,10 @@
             "format": "uuid",
             "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
           },
+          "appendPartial": {
+            "description": "When true, append the first partialBlocks fragment to the previous last block, then add remaining blocks. Rebuild partial from text blocks.",
+            "type": "boolean"
+          },
           "drop": {
             "type": "integer",
             "minimum": 0,
@@ -4288,7 +4292,7 @@
           "view"
         ],
         "additionalProperties": false,
-        "description": "The next view, as a change to the previous one. Its entries are previous.entries[drop : drop+keep] followed by view.entries; every other field of view is complete."
+        "description": "The next view, as a change to the previous one. Its entries are previous.entries[drop : drop+keep] followed by view.entries; partialBlocks may be incremental when appendPartial is set."
       },
       "ConversationFrame": {
         "oneOf": [

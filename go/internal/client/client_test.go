@@ -149,3 +149,30 @@ func TestSubmissionRetainsIdentity(t *testing.T) {
 		t.Fatal("success failed to clear input")
 	}
 }
+
+func TestPartialDeltas(t *testing.T) {
+	order := frameOrder{id: "1"}
+	accept := func(data string) *protocol.ConversationView {
+		t.Helper()
+		event, err := order.accept([]byte(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return event.View
+	}
+	snapshot := `{"generation":"g","revision":0,"type":"snapshot","view":{"conversationId":"1","partialBlocks":[{"type":"thinking","text":"plan"}]}}`
+	first := accept(snapshot)
+	second := accept(`{"generation":"g","revision":1,"type":"update","appendPartial":true,"view":{"conversationId":"1","partialBlocks":[{"type":"thinking","text":"!"},{"type":"text","text":"hello"}]}}`)
+	third := accept(`{"generation":"g","revision":2,"type":"update","appendPartial":true,"view":{"conversationId":"1","partialBlocks":[{"type":"text","text":" 🌲"}]}}`)
+	if (*first.PartialBlocks)[0].Text != "plan" || (*second.PartialBlocks)[0].Text != "plan!" || *second.Partial != "hello" || *third.Partial != "hello 🌲" {
+		t.Fatal("delta reconstruction changed an earlier view or lost text")
+	}
+	accept(`{"generation":"g","revision":3,"type":"update","view":{"conversationId":"1","partial":null}}`)
+	if _, err := order.accept([]byte(`{"generation":"g","revision":4,"type":"update","appendPartial":true,"view":{"conversationId":"1","partialBlocks":[{"type":"text","text":"bad"}]}}`)); !errors.Is(err, errStreamOrder) {
+		t.Fatal("accepted delta without base")
+	}
+	order = frameOrder{id: "1"}
+	if got := accept(snapshot); (*got.PartialBlocks)[0].Text != "plan" {
+		t.Fatal("reconnect lost snapshot")
+	}
+}

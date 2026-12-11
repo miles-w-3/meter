@@ -414,3 +414,37 @@ func TestCommittedCacheSurvivesStreamingUpdate(t *testing.T) {
 		t.Fatal("streaming-only update rebuilt committed transcript")
 	}
 }
+
+func TestCopyFinalAnswerMarkdown(t *testing.T) {
+	stamp := 1700000000000
+	const markdown = "**Answer**  \n\n```go\nreturn 42\n```\n"
+	for _, tc := range []struct {
+		name  string
+		stamp *int
+	}{
+		{"final", &stamp}, {"intermediate", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &pane{connected: true}
+			p.state.Current.Entries = []protocol.Entry{{
+				Id: "1", Kind: "pi.assistant", Timestamp: tc.stamp, Text: markdown,
+				Blocks: &[]protocol.TranscriptBlock{{Type: "thinking", Text: "private reasoning"}, {Type: "text", Text: markdown}},
+			}}
+			a := &app{}
+			driver := ui.NewTester(func(c *ui.Context) { c.SetTheme(theme); a.transcript(c, p, "1") }, 600, 500)
+			driver.Frame()
+			if tc.stamp == nil {
+				if _, ok := driver.Find("Copy as Markdown"); ok {
+					t.Fatal("intermediate reply has a copy button")
+				}
+				return
+			}
+			if err := driver.Click("Copy as Markdown"); err != nil {
+				t.Fatal(err)
+			}
+			if got := driver.Clipboard(); got != markdown {
+				t.Fatalf("clipboard = %q, want %q", got, markdown)
+			}
+		})
+	}
+}

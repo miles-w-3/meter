@@ -821,7 +821,7 @@ server.on("upgrade", (req, socket, head) => {
     ws.on("error", () => ws.terminate());
     ws.on("pong", () => responsive.add(ws));
     responsive.add(ws);
-    void attach(ws, match[1]).catch((error) => {
+    void attach(ws, match[1], req.headers["x-meter-partial-deltas"] === "1").catch((error) => {
       if (!(error instanceof Problem)) console.error(error);
       ws.close(error instanceof Problem ? 1008 : 1011, error instanceof Problem ? error.message : "Watch failed");
     });
@@ -835,7 +835,7 @@ const strictFrames = process.env.METER_STRICT_FRAMES ? process.env.METER_STRICT_
 // Close code for a view that cannot be streamed at all; the client stops retrying.
 const closeViewTooLarge = 4413;
 
-async function attach(ws: WebSocket, id: string) {
+async function attach(ws: WebSocket, id: string, deltas: boolean) {
   const conversation = await conversationFor(id);
   if (ws.readyState !== WebSocket.OPEN) return;
   if (await recoverBackground(conversation)) scheduleBackground(conversation);
@@ -843,7 +843,7 @@ async function attach(ws: WebSocket, id: string) {
   ws.once("close", () => { void watch.stop(); });
   if (ws.readyState !== WebSocket.OPEN) return watch.stop();
   const projections = new EntryProjections();
-  const encoder = new FrameEncoder(generation);
+  const encoder = new FrameEncoder(generation, maxFrameBytes, deltas);
   let committed: EntryId | undefined;
   let usage: { tokens: number; window: number; breakdown: ReturnType<typeof contextBreakdown>; estimated: true } | undefined;
   // Task start times survive reconnects and server restarts; cache them per

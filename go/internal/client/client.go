@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -410,6 +411,9 @@ func (c *Client) Subscribe(ctx context.Context, id string) <-chan Event {
 func (c *Client) dialStream(ctx context.Context, path string) (*websocket.Conn, error) {
 	address := "workspace"
 	headers := http.Header{}
+	if strings.HasSuffix(path, "/stream") {
+		headers.Set("X-Meter-Partial-Deltas", "1")
+	}
 	if c.endpointFile != "" {
 		host, token, err := readEndpoint(c.endpointFile)
 		if err != nil {
@@ -475,17 +479,19 @@ func (c *Client) readStream(ctx context.Context, id string, send func(Event) boo
 // streamFrame decodes either kind of ConversationFrame in one pass. Drop and
 // Keep are zero in snapshots.
 type streamFrame struct {
-	Type       string                    `json:"type"`
-	Generation string                    `json:"generation"`
-	Revision   int                       `json:"revision"`
-	Drop       int                       `json:"drop"`
-	Keep       int                       `json:"keep"`
-	View       protocol.ConversationView `json:"view"`
+	AppendPartial bool                      `json:"appendPartial"`
+	Type          string                    `json:"type"`
+	Generation    string                    `json:"generation"`
+	Revision      int                       `json:"revision"`
+	Drop          int                       `json:"drop"`
+	Keep          int                       `json:"keep"`
+	View          protocol.ConversationView `json:"view"`
 }
 
 // frameOrder checks that frames continue one server generation in revision
 // order, and rebuilds each update's entries from the previous view's.
 type frameOrder struct {
+	blocks  []protocol.TranscriptBlock
 	id      string
 	boot    string
 	seq     int
@@ -540,6 +546,35 @@ func (o *frameOrder) accept(data []byte) (Event, error) {
 	}
 	if frame.View.Entries == nil {
 		frame.View.Entries = []protocol.Entry{}
+	}
+	// Published views can still be on the UI thread. Never extend their
+	// block slices in place, even if they have spare capacity.
+	if frame.AppendPartial {
+		fragments := frame.View.PartialBlocks
+		last := len(o.blocks) - 1
+		if frame.Type != "update" || last < 0 || fragments == nil || len(*fragments) == 0 || (*fragments)[0].Type != o.blocks[last].Type || frame.View.Partial != nil {
+			return Event{}, errStreamOrder
+		}
+		blocks := make([]protocol.TranscriptBlock, len(o.blocks), last+len(*fragments))
+		copy(blocks, o.blocks)
+		blocks[last].Text += (*fragments)[0].Text
+		blocks = append(blocks, (*fragments)[1:]...)
+		frame.View.PartialBlocks = &blocks
+	}
+	o.blocks = nil
+	if frame.View.PartialBlocks != nil {
+		o.blocks = *frame.View.PartialBlocks
+		if frame.View.Partial == nil {
+			var text string
+			for _, block := range o.blocks {
+				if block.Type == "text" {
+					text += block.Text
+				}
+			}
+			if text != "" {
+				frame.View.Partial = &text
+			}
+		}
 	}
 	o.seq, o.entries = frame.Revision, frame.View.Entries
 	return Event{View: &frame.View, Reset: first, EntriesUnchanged: unchanged}, nil

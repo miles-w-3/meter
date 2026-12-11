@@ -204,12 +204,13 @@ export const conversationSnapshot = z.object({ type: z.literal("snapshot"), ...v
 });
 export const conversationUpdate = z.object({
   type: z.literal("update"), ...version,
+  appendPartial: z.boolean().optional().meta({ description: "When true, append the first partialBlocks fragment to the previous last block, then add remaining blocks. Rebuild partial from text blocks." }),
   drop: z.number().int().nonnegative().meta({ description: "How many entries to remove from the front of the previous view's entries" }),
   keep: z.number().int().nonnegative().meta({ description: "How many of the previous view's entries, after the dropped ones, to keep" }),
   view,
 }).meta({
   id: "ConversationUpdate",
-  description: "The next view, as a change to the previous one. Its entries are previous.entries[drop : drop+keep] followed by view.entries; every other field of view is complete.",
+  description: "The next view, as a change to the previous one. Its entries are previous.entries[drop : drop+keep] followed by view.entries; partialBlocks may be incremental when appendPartial is set.",
 });
 export const conversationFrame = z.discriminatedUnion("type", [conversationSnapshot, conversationUpdate]).meta({ id: "ConversationFrame" });
 export const projectInput = z.strictObject({ cwd: z.string().min(1).max(4096), name: z.string().trim().min(1).max(80) }).meta({ id: "ProjectInput" });

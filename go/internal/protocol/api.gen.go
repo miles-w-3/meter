@@ -663,8 +663,11 @@ type ConversationSnapshot struct {
 // ConversationSnapshotType defines model for ConversationSnapshot.Type.
 type ConversationSnapshotType string
 
-// ConversationUpdate The next view, as a change to the previous one. Its entries are previous.entries[drop : drop+keep] followed by view.entries; every other field of view is complete.
+// ConversationUpdate The next view, as a change to the previous one. Its entries are previous.entries[drop : drop+keep] followed by view.entries; partialBlocks may be incremental when appendPartial is set.
 type ConversationUpdate struct {
+	// AppendPartial When true, append the first partialBlocks fragment to the previous last block, then add remaining blocks. Rebuild partial from text blocks.
+	AppendPartial *bool `json:"appendPartial,omitempty"`
+
 	// Drop How many entries to remove from the front of the previous view's entries
 	Drop       int                `json:"drop"`
 	Generation openapi_types.UUID `json:"generation"`

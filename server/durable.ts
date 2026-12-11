@@ -495,7 +495,7 @@ export function projectEntries(entries: readonly EntryRecord[]) {
   return new EntryProjections().project(entries);
 }
 
-// Restore the actual user input, not its clipped transcript projection.
+// Restore the original structured user input.
 export function entryUserMessage(entry: EntryRecord) {
   if (entry.kind !== "pi.user") return undefined;
   const messages = (entry.model ?? []).filter((message) => message.role === "user");
@@ -549,8 +549,8 @@ function projectEntry(entry: EntryRecord, targets: Map<string, string>, inputs: 
   const diffCount = (diffs.patch === undefined ? 0 : 1) + diffs.files.length;
   return {
     id: String(entry.id), kind: entry.kind,
-    blocks: assistant?.content.flatMap<{ type: "text" | "thinking"; text: string }>((block) => block.type === "text" ? [{ type: "text" as const, text: clip(block.text) }] : block.type === "thinking" && block.thinking ? [{ type: "thinking" as const, text: clip(block.thinking) }] : []),
-    text: clip(text),
+    blocks: assistant?.content.flatMap<{ type: "text" | "thinking"; text: string }>((block) => block.type === "text" ? [{ type: "text" as const, text: block.text }] : block.type === "thinking" && block.thinking ? [{ type: "thinking" as const, text: block.thinking }] : []),
+    text: assistant || entry.kind === "pi.user" ? text : clip(text),
     error: assistant?.stopReason === "error" && assistant.errorMessage ? clip(assistant.errorMessage) : undefined,
     imageCount: entryImages(entry).length || undefined,
     toolName: tool?.toolName, toolSucceeded: tool ? !tool.isError : undefined,
@@ -632,7 +632,7 @@ export function contextBreakdown(active: ContextView) {
 export function project(value: ConversationView, projections = new EntryProjections()) {
   const live = value.docs["pi.live"] as LiveState | undefined;
   const partial = live?.generation?.message?.content?.flatMap((block) => block.type === "text" ? [block.text] : []).join("");
-  const partialBlocks = live?.generation?.message?.content?.flatMap<{ type: "text" | "thinking"; text: string }>((block) => block.type === "text" ? [{ type: "text" as const, text: clip(block.text) }] : block.type === "thinking" && block.thinking ? [{ type: "thinking" as const, text: clip(block.thinking) }] : []);
+  const partialBlocks = live?.generation?.message?.content?.flatMap<{ type: "text" | "thinking"; text: string }>((block) => block.type === "text" ? [{ type: "text" as const, text: block.text }] : block.type === "thinking" && block.thinking ? [{ type: "thinking" as const, text: block.thinking }] : []);
   const { projected, targets, inputs } = projections.project(value.entries);
   const agent = value.docs["pi.agent"] as AgentState | undefined;
   return {
@@ -641,7 +641,7 @@ export function project(value: ConversationView, projections = new EntryProjecti
     failure: live?.runFailure?.reason,
     abortTarget: live?.run && String(live.run.taskId),
     before: value.before && value.entries.length ? historyCursor(value.entries[0].id) : undefined,
-    partial: partial ? clip(partial) : null, partialBlocks,
+    partial: partial || null, partialBlocks,
     entries: projected,
     queued: ((value.docs["pi.inbox"] as InboxState | undefined)?.items ?? [])
       .filter((item) => item.mode !== "write").flatMap((item): {
@@ -676,26 +676,33 @@ export const maxFrameBytes = 2_500_000;
 // is sent as a snapshot without its oldest entries, and they stay out of the
 // stream from then on: the client pages them in as older history.
 export class FrameEncoder {
+  readonly #deltas: boolean;
+  #previous: StreamView["partialBlocks"];
+  #run: StreamView["abortTarget"];
   readonly #generation: string;
   readonly #limit: number;
   #revision = 0;
   #sent: string[] | undefined;
   #floor = 0; // Entries with a lower id are left out of the stream.
 
-  constructor(generation: string, limit = maxFrameBytes) {
+  constructor(generation: string, limit = maxFrameBytes, deltas = false) {
+    this.#deltas = deltas;
     this.#generation = generation;
     this.#limit = limit;
   }
 
   // The next frame, or undefined if even a view without entries does not fit.
   next(input: StreamView) {
-    const view = this.#trim(input);
+    // Opted-in clients reconstruct the plain text from the ordered blocks.
+    const view = this.#trim(this.#deltas && input.partialBlocks?.length ? { ...input, partial: null } : input);
     const ids = view.entries.map((entry) => entry.id);
     const update = this.#sent ? this.#update(view, ids, this.#sent) : undefined;
     const encoded = update && Buffer.byteLength(update.json) <= this.#limit ? update : this.#snapshot(view);
     if (!encoded) return undefined;
     this.#revision++;
     this.#sent = encoded.ids;
+    this.#previous = view.partialBlocks;
+    this.#run = view.abortTarget;
     return encoded;
   }
 
@@ -705,12 +712,29 @@ export class FrameEncoder {
     return { ...view, entries: view.entries.filter((entry) => Number(entry.id) >= floor), before: historyCursor(floor) };
   }
 
+  // Only the last existing block may grow. Rewrites and run changes
+  // send a complete replacement, as do snapshots on reconnect.
+  #suffix(view: StreamView) {
+    const prev = this.#previous, blocks = view.partialBlocks;
+    if (!this.#deltas || !prev?.length || !blocks || blocks.length < prev.length || view.abortTarget !== this.#run) return;
+    const last = prev.length - 1;
+    for (let i = 0; i < last; i++) {
+      if (prev[i].type !== blocks[i].type || prev[i].text !== blocks[i].text) return;
+    }
+    const old = prev[last], next = blocks[last];
+    if (old.type !== next.type || !next.text.startsWith(old.text)) return;
+    // Never split a surrogate pair between JSON frames.
+    if (/[\uD800-\uDBFF]$/.test(old.text)) return;
+    return [{ type: next.type, text: next.text.slice(old.text.length) }, ...blocks.slice(last + 1)];
+  }
+
   #update(view: StreamView, ids: string[], sent: readonly string[]) {
     const start = ids.length ? sent.indexOf(ids[0]) : -1;
     const drop = start < 0 ? sent.length : start;
     let keep = 0;
     while (drop + keep < sent.length && keep < ids.length && sent[drop + keep] === ids[keep]) keep++;
-    const frame = { type: "update" as const, generation: this.#generation, revision: this.#revision, drop, keep, view: { ...view, entries: view.entries.slice(keep) } };
+    const suffix = this.#suffix(view);
+    const frame = { type: "update" as const, appendPartial: suffix ? true : undefined, generation: this.#generation, revision: this.#revision, drop, keep, view: { ...view, partialBlocks: suffix ?? view.partialBlocks, entries: view.entries.slice(keep) } };
     return { frame, json: JSON.stringify(frame), ids };
   }
 

@@ -43,7 +43,7 @@ type message struct {
 	blocks                                    []transcript.Part
 	id, label, text, target, stats, errorText string
 	diffPatch                                 string
-	toolCommand                               string
+	toolCommand, copyMarkdown                 string
 	computed                                  []fileDiff
 	diffCount                                 int
 	diffIncomplete                            bool
@@ -264,6 +264,11 @@ func (a *app) transcriptMessage(item transcript.Item) message {
 	}
 	if !msg.tool {
 		msg.stats = messageStats(*entry)
+		// The server timestamps only final answers. Text contains the original
+		// Markdown without thinking, even when the renderer uses blocks.
+		if entry.Kind == "pi.assistant" && entry.Timestamp != nil && strings.TrimSpace(entry.Text) != "" {
+			msg.copyMarkdown = entry.Text
+		}
 		if entry.ImageCount != nil {
 			msg.imageCount = *entry.ImageCount
 		}
@@ -320,8 +325,16 @@ func (a *app) messageBody(c *ui.Context, p *pane, conversationID string, msg mes
 				}
 				a.prose(c, body, msg.id == transcript.PartialID, p)
 			}
-			if msg.stats != "" {
-				ui.Row(c).FillWidth().Justify(ui.End).Children(func() { text(c, msg.stats, 11, faint).Font(monoFont).FontFeatures("tnum") })
+			if msg.stats != "" || msg.copyMarkdown != "" {
+				ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
+					if msg.copyMarkdown != "" {
+						content.CopyButton(c, content.CopyButtonOptions{Text: msg.copyMarkdown, Label: "Copy as Markdown", Size: uitheme.ButtonExtraSmall})
+					}
+					ui.Column(c).Grow(1)
+					if msg.stats != "" {
+						text(c, msg.stats, 11, faint).Font(monoFont).FontFeatures("tnum")
+					}
+				})
 			}
 		}
 		if msg.errorText != "" {

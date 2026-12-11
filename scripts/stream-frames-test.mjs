@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { FrameEncoder, historyCursor } from "../server/durable.ts";
+import { FrameEncoder, historyCursor, project } from "../server/durable.ts";
 import { conversationFrame } from "../contracts/schemas.ts";
 
 const generation = "d6f2c699-f2dc-4884-86af-ccc78f16a35d";
@@ -60,6 +60,43 @@ function client() {
 
   // Nothing fits: the server closes the stream instead of looping.
   assert.equal(new FrameEncoder(generation, 50).next(view([1])), undefined);
+}
+
+{
+  const long = "x".repeat(16000) + "🌲";
+  const content = [{ type: "thinking", thinking: long }, { type: "text", text: long }];
+  const projected = project({
+    conversation: { id: 1 },
+    docs: { "pi.live": { generation: { message: { content } } } },
+    entries: [
+      { id: 1, kind: "pi.user", model: [{ role: "user", content: long }] },
+      { id: 2, kind: "pi.assistant", model: [{ role: "assistant", usage: {}, content, stopReason: "stop" }] },
+    ],
+  });
+  assert.deepEqual(projected.entries.map(e => e.text), [long, long]);
+  assert.equal(projected.partial, long);
+  assert.deepEqual(projected.entries[1].blocks, projected.partialBlocks);
+  assert.deepEqual(projected.partialBlocks.map(b => b.text), [long, long]);
+
+  const frames = new FrameEncoder(generation, undefined, true);
+  const send = v => conversationFrame.parse(JSON.parse(frames.next(v).json));
+  const snapshot = send(projected);
+  assert.equal(snapshot.view.partial, null);
+  assert.deepEqual(snapshot.view.partialBlocks, projected.partialBlocks);
+  const grown = { ...projected, partial: long + "!", partialBlocks: [
+    projected.partialBlocks[0], { type: "text", text: long + "!" },
+  ] };
+  const delta = send(grown);
+  assert.equal(delta.appendPartial, true);
+  assert.deepEqual(delta.view.partialBlocks, [{ type: "text", text: "!" }]);
+  assert.ok(JSON.stringify(delta).length < 1000);
+  assert.equal(send(projected).appendPartial, undefined, "rewrite replaces the whole partial");
+  assert.equal(send({ ...grown, abortTarget: "2" }).appendPartial, undefined);
+  assert.equal(send(view([])).view.partial, null);
+  assert.equal(send(grown).appendPartial, undefined, "no stale base after interruption");
+  const legacy = new FrameEncoder(generation);
+  legacy.next(projected);
+  assert.equal(legacy.next(grown).frame.view.partial, long + "!");
 }
 
 console.log("Stream frame encoding passed");

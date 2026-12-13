@@ -1,3 +1,4 @@
+import { claudeProviderId, claudeSessionsBusy } from "./claude-code/session-guard.ts";
 import { deliverBackground, discardBackground, enqueueBackground, recoverBackground } from "./background-queue.ts";
 import "./oauth-setup.ts";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -81,7 +82,7 @@ if (!id) {
 }
 const workspaces = new Workspaces(join(data, "app.sqlite"));
 const webSearch = new WebSearch(() => workspaces.toolSettings());
-const claudeProviderId = "pi-claude-cli";
+
 const backgroundJobs = new BackgroundJobs(notice => queueBackgroundNotice(notice));
 const { harness, model, models, plugins, refreshTools, setClaudeEnabled, closeClaude } = await openHarness(
   join(data, "durable.sqlite"), provider as Provider, webSearch, {
@@ -275,26 +276,7 @@ async function withSessionGate<T>(operation: () => Promise<T>): Promise<T> {
   try { return await operation(); } finally { release(); }
 }
 
-// Include every conversation, including background tabs and branch histories.
-// Read run and inbox together so a queued item becoming a run cannot be missed.
-async function conversationsBusy(): Promise<boolean> {
-  return harness.commit(async (tx) => {
-    let cursor: Cursor | undefined;
-    do {
-      const page = await tx.scanConversations({ order: "descending" }, 80, cursor);
-      for (const row of page.items) {
-        const live = await tx.doc(LiveDoc, row.id);
-        const inbox = await tx.doc(InboxDoc, row.id);
-        if (live.run || inbox.items.length) return true;
-      }
-      cursor = page.next;
-    } while (cursor);
-    return false;
-  }, context);
-}
-
 async function inventory(): Promise<z.infer<typeof wire.modelInventory>> {
-  const sessionsBusy = plugins.get(claudeProviderId)?.enabled?.() ? await conversationsBusy() : false;
   const providers = await Promise.all(models.getProviders().map(async (item): Promise<z.infer<typeof wire.providerInfo>> => {
     const plugin = plugins.get(item.id);
     const methods = plugin?.externalAuth ? [] : [
@@ -305,8 +287,8 @@ async function inventory(): Promise<z.infer<typeof wire.modelInventory>> {
     const catalogSource = plugin?.catalogSource?.();
     const enabled = plugin?.enabled?.();
     const sessions = plugin?.sessions?.get();
-    const busy = sessions ? sessionsBusy : undefined;
     const rawSessionStats = enabled ? await plugin?.sessionStats?.().catch(() => undefined) : undefined;
+    const busy = sessions && rawSessionStats ? await claudeSessionsBusy(harness, rawSessionStats) : undefined;
     const sessionStats = rawSessionStats === undefined ? undefined : {
       ...rawSessionStats,
       processes: await Promise.all(rawSessionStats.processes.map(async (process) => ({
@@ -357,8 +339,12 @@ async function changeProviderSessions(value: z.infer<typeof providerSessions>) {
         previous.keepaliveMinutes !== value.keepaliveMinutes ||
         previous.toolWaitMinutes !== value.toolWaitMinutes ||
         previous.maxParked !== value.maxParked;
-      if (processLimitsChanged && await conversationsBusy())
-        throw new Problem(409, "busy", "Wait for active conversations and queued messages to finish before changing process retention settings");
+      if (processLimitsChanged) {
+        const stats = await plugin.sessionStats?.();
+        if (!stats) throw new Problem(503, "unavailable", "Cannot verify Claude Code activity");
+        if (await claudeSessionsBusy(harness, stats))
+          throw new Problem(409, "busy", "Wait for the active Claude Code run or tool call to finish");
+      }
       try {
         await plugin.sessions!.set(value);
         workspaces.setProviderSessions(claudeProviderId, value);

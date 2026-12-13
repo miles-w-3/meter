@@ -29,7 +29,7 @@ waits inside a tool call (default 1 hour, the CLI's own tool timeout), and how
 many are parked at once (default 3; each may use substantial memory). The
 Claude Code settings pane lists each live process with its conversation, cwd,
 model, PID, state and age. Process-retention changes are blocked while
-conversations or queued messages are active. Once idle, they are saved in the
+Claude Code runs or tool handoffs are active. Once idle, they are saved in the
 workspace database and applied to parked processes. Its default loopback
 relay rewrites upstream requests to preserve caching. Its metadata traces are
 enabled by default; set `PI_CLAUDE_CLI_TRACE=off` to disable them. The Claude

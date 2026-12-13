@@ -54,7 +54,7 @@ func TestClaudeSessionControlsWarnWhenBusy(t *testing.T) {
 	a := &app{modelsInventory: protocol.ModelInventory{Providers: []protocol.ProviderInfo{p}}}
 	driver := ui.NewTester(func(c *ui.Context) { c.SetTheme(theme); a.claudePanel(c) }, 640, 320)
 	driver.Frame()
-	if !driver.HasText("Wait for active conversations, tool calls, and queued messages to finish before changing process retention settings.") {
+	if !driver.HasText("A Claude Code run is still active between provider calls. Wait for it to finish.") {
 		t.Fatalf("missing busy warning: %v", driver.Texts())
 	}
 	if control, ok := driver.AccessByRole(ui.RolePopUpButton, "Maximum parked sessions"); !ok || !control.Disabled {

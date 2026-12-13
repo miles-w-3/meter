@@ -89,7 +89,11 @@ func (a *app) claudePanel(c *ui.Context) {
 				if unavailable {
 					text(c, "Unable to verify conversation activity. Refresh or reconnect before changing session settings.", 12, warning)
 				} else {
-					text(c, "Wait for active conversations, tool calls, and queued messages to finish before changing process retention settings.", 12, warning)
+					message := "A Claude Code run is still active between provider calls. Wait for it to finish."
+					if stats := p.SessionStats; stats != nil && (stats.ActiveTurns > 0 || stats.ParkedWaitingForTools > 0) {
+						message = fmt.Sprintf("Waiting for Claude Code to finish (%d active turns, %d processes waiting for tools).", stats.ActiveTurns, stats.ParkedWaitingForTools)
+					}
+					text(c, message, 12, warning)
 				}
 			})
 		}

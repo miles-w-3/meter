@@ -38,20 +38,15 @@ try {
  assert.equal(diagnosticsUpdate.status,200,JSON.stringify(diagnosticsUpdate.value));
  assert.equal(diagnosticsUpdate.value.providers.find((p)=>p.id==="pi-claude-cli").sessions.cacheDiagnostics,true,"diagnostics toggle applies while active");
  const limits={keepaliveMinutes:30,toolWaitMinutes:30,maxParked:2,dateOverride:true,cacheDiagnostics:false};
- const attempt=await request(provider,"PUT",{sessions:limits});
- assert.equal(attempt.status,409,JSON.stringify(attempt.value));
- assert.equal(attempt.value.code,"busy");
- const status=(await request("/v1/models")).value.providers.find((p)=>p.id==="pi-claude-cli");
- assert.equal(status.sessionsBusy,true);
- assert.notDeepEqual(status.sessions,limits,"refused update must not be saved");
- let accepted;
- for (let i=0;i<200;i++) { await sleep(100); accepted=await request(provider,"PUT",{sessions:limits}); if (accepted.status===200) break; assert.equal(accepted.status,409,JSON.stringify(accepted.value)); }
+ // The fixture provider has both a live run and queued input. Neither owns a Claude process.
+ assert.equal(activeStatus.sessionsBusy,false);
+ const accepted=await request(provider,"PUT",{sessions:limits});
  assert.equal(accepted.status,200,JSON.stringify(accepted.value));
  const done=accepted.value.providers.find((p)=>p.id==="pi-claude-cli");
  assert.equal(done.sessionsBusy,false);
  assert.deepEqual(done.sessionStats,{liveProcesses:0,activeTurns:0,parkedIdle:0,parkedWaitingForTools:0,processes:[]});
  assert.deepEqual(done.sessions,limits);
- console.log("Claude session guard: active run rejected, idle update persisted");
+ console.log("Claude session guard: unrelated run allowed, update persisted");
 } finally {
  child.kill("SIGTERM"); if (child.exitCode===null) await once(child,"exit").catch(()=>{});
  await rm(root,{recursive:true,force:true});

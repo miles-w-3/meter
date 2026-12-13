@@ -1,23 +1,11 @@
-import { setupSpeechAssets } from './tts-test-assets.mjs';
+import { withSpeechDaemon } from './tts-test-daemon.mjs';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
-import { mkdtempSync, writeFileSync, chmodSync, rmSync, readFileSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { WebSocket } from 'ws';
-const dir = mkdtempSync(join(tmpdir(), 'meter-tts-daemon-'));
-const real = process.env.METER_TTS_REAL_DIR;
-const worker = join(dir, 'meter-tts');
-if (real) symlinkSync(join(real, 'meter-tts'), worker);
-else writeFileSync(worker, `#!${process.execPath}\nconst frame=(k,b=Buffer.alloc(0))=>{let h=Buffer.alloc(5);h[0]=k.charCodeAt();h.writeUInt32BE(b.length,1);process.stdout.write(Buffer.concat([h,b]))};frame('R');let p=Buffer.alloc(0);process.stdin.on('data',c=>{p=Buffer.concat([p,c]);while(p.length>=5){let n=p.readUInt32BE(1);if(p.length<n+5)return;p=p.subarray(n+5);frame('A',Buffer.from([3,0,4,0]));frame('F')}});\n`);
-if (!real) chmodSync(worker, 0o755);
-setupSpeechAssets(dir, real);
-const server = spawn(process.execPath, ['server/main.ts'], {env: {...process.env, PI_PROVIDER: 'fixture', PI_TTS_TEST_FIXTURE: real ? '0' : '1', METER_HOME: dir, PI_TRANSPORT: 'tcp', PI_SPEECH_DIR: dir}, stdio: ['ignore', 'pipe', 'pipe']});
-let logs = ''; server.stdout.on('data', b => logs += b); server.stderr.on('data', b => logs += b);
-try {
-  for (let i = 0; i < 250 && !logs.includes('Workspace ready') && server.exitCode === null; i++) await sleep(20);
-  assert.ok(logs.includes('Workspace ready'), 'daemon failed to start: ' + logs);
+
+await withSpeechDaemon(async (dir, real, logs) => {
   const endpoint = JSON.parse(readFileSync(join(dir, 'endpoint.json'), 'utf8'));
   const base = `http://127.0.0.1:${endpoint.port}`;
   const headers = { authorization: `Bearer ${endpoint.token}`, "content-type": "application/json" };
@@ -52,7 +40,7 @@ try {
   const events = []; const waiting = [];
   ws.on('message', (data, binary) => {const e = binary ? {type: 'audio', data} : JSON.parse(data.toString()); if (waiting.length) waiting.shift()(e); else events.push(e);});
   const next = () => events.length ? Promise.resolve(events.shift()) : new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('timeout: ' + logs)), 35000);
+    const timer = setTimeout(() => reject(new Error('timeout: ' + logs())), 35000);
     waiting.push(value => {clearTimeout(timer); resolve(value);});
   });
   assert.equal((await next()).type, 'ready');
@@ -68,4 +56,4 @@ try {
   const status = await (await fetch(base + "/v1/tts/status", { headers })).json();
   assert.equal(status.enabled, false);
   console.log(`${real ? 'Real Phonon TTS' : 'TTS fixture'}: authenticated daemon produced ${bytes} PCM bytes`);
-} finally { if (server.exitCode === null && server.signalCode === null) { const exited = new Promise(resolve => server.once('exit', resolve)); server.kill('SIGKILL'); await exited; } rmSync(dir, {recursive: true, force: true}); }
+});

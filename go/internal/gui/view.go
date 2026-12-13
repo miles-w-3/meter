@@ -445,15 +445,6 @@ func (a *app) title(conversation protocol.Conversation) string {
 	return "Conversation #" + conversation.Id
 }
 
-func (a *app) metadata(id string) (protocol.Conversation, bool) {
-	for _, conversation := range a.catalog.Conversations {
-		if conversation.Id == id {
-			return conversation, true
-		}
-	}
-	return protocol.Conversation{Id: id}, false
-}
-
 func tabName(tab protocol.LayoutTab) string {
 	if tab.Name != nil {
 		return *tab.Name

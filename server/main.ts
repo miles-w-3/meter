@@ -1,4 +1,5 @@
 import { claudeProviderId, claudeSessionsBusy } from "./claude-code/session-guard.ts";
+import { createCatalog } from "./catalog.ts";
 import { deliverBackground, discardBackground, enqueueBackground, recoverBackground } from "./background-queue.ts";
 import "./oauth-setup.ts";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
@@ -171,52 +172,7 @@ async function conversationFor(value: string) {
   return conversation;
 }
 
-const titles = new Map<string, string>();
-async function titleFor(conversation: Conversation, id: string) {
-  if (titles.has(id)) return titles.get(id);
-  const history = await conversation.entries({ order: "ascending" }, 24, undefined, context);
-  const first = history.items.filter((entry) => entry.kind === "pi.user")
-    .flatMap((entry) => entry.model ?? []).find((message) => message.role === "user");
-  if (!first) return;
-  const plain = typeof first.content === "string" ? first.content : first.content
-    .flatMap((block) => block.type === "text" ? [block.text] : []).join(" ");
-  const line = (plain.split(/\r?\n/u).map((line) => line.trim())
-    .find((line) => line && (provider !== "fixture" || !line.startsWith("fixture:"))) ?? "")
-    .replace(/\s+/gu, " ");
-  if (!line) return;
-  const chars = [...line];
-  const title = chars.length > 48 ? chars.slice(0, 47).join("").replace(/\s+\S*$/u, "") + "…" : line;
-  titles.set(id, title);
-  return title;
-}
-
-async function processConversationTitle(id: string): Promise<string | undefined> {
-  const saved = workspaces.conversationTitle(id);
-  if (saved !== undefined) return saved;
-  const cached = titles.get(id);
-  if (cached !== undefined) return cached;
-  try {
-    return await titleFor(await conversationFor(id), id);
-  } catch {
-    return undefined;
-  }
-}
-
-async function metadata(conversation: Conversation): Promise<z.infer<typeof wire.conversation>> {
-  const agent = await conversation.agent(context);
-  const id = String(conversation.id);
-  const cwd = agent.cwd ?? "";
-  const tail = await conversation.entries({ order: "descending" }, 8, undefined, context);
-  const lastActivity = tail.items.flatMap((entry) => [...(entry.model ?? [])].reverse())
-    .find((message) => Number.isSafeInteger(message.timestamp) && message.timestamp >= 0)?.timestamp;
-  return {
-    id, cwd, lastActivity,
-    title: workspaces.conversationTitle(id) ?? await titleFor(conversation, id),
-    projectId: workspaces.projectFor(id, cwd),
-    model: agent.model ? agent.model.provider + "/" + agent.model.modelId : "unconfigured",
-    selection: { model: agent.model ?? null, thinkingLevel: agent.thinkingLevel },
-  };
-}
+const { metadata, processConversationTitle, catalog } = createCatalog(harness, workspaces, provider, conversationFor);
 
 async function canonicalCwd(cwd: string) {
   if (!isAbsolute(cwd)) throw new Problem(400, "invalid_cwd", "Use an absolute execution-host directory");
@@ -455,19 +411,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     }
   }
   if (url.pathname === "/v1/catalog" && req.method === "GET") {
-    const conversations: z.infer<typeof wire.catalog>["conversations"] = [];
-    let cursor: Cursor | undefined;
-    do {
-      const page = await harness.commit((tx) => tx.scanConversations({ order: "descending" }, 80, cursor), context);
-      for (const row of page.items) {
-        // History segments are presented through their tree, not as unrelated sessions.
-        if (row.parent) continue;
-        const conversation = await harness.conversation(row.id, context);
-        if (conversation) conversations.push(await metadata(conversation));
-      }
-      cursor = page.next;
-    } while (cursor);
-    return reply(res, 200, { projects: workspaces.projects(), conversations } satisfies z.infer<typeof wire.catalog>);
+    return reply(res, 200, await catalog());
   }
   if (url.pathname === "/v1/directories/resolve" && req.method === "POST") {
     const { cwd } = await parseBody(req, cwdInput);

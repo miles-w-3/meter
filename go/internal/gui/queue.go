@@ -176,9 +176,13 @@ func (a *app) queueRows(c *ui.Context, p *pane, conversation string, items []pro
 				button := ui.ButtonBase(c).Label("Steer queued message").Tooltip("Send now to steer the current reply").Padding(5, 9).Shrink(0).Radius(6).Background(highlight).Disabled(!p.connected || p.state.Current.Status != "running" || p.queuePending != "")
 				button.Children(func() { text(c, "Steer", 12, ink) })
 				if button.Clicked() {
+					ctx := p.sessionContext(a.ctx)
 					go func() {
-						err := a.api.SteerQueued(a.ctx, conversation, queued.Id)
+						err := a.api.SteerQueued(ctx, conversation, queued.Id)
 						a.update(func() {
+							if ctx.Err() != nil {
+								return
+							}
 							if err != nil {
 								p.notice = err.Error()
 							}
@@ -229,12 +233,16 @@ func (a *app) discardBackground(p *pane, conversation, id string) {
 		return
 	}
 	p.queuePending = id
+	ctx := p.sessionContext(a.ctx)
 	go func() {
-		err := a.api.DiscardBackground(a.ctx, conversation, id)
+		err := a.api.DiscardBackground(ctx, conversation, id)
 		if id != "background" && err != nil && client.Uncertain(err) {
-			err = a.api.DiscardBackground(a.ctx, conversation, id)
+			err = a.api.DiscardBackground(ctx, conversation, id)
 		}
 		a.update(func() {
+			if ctx.Err() != nil {
+				return
+			}
 			p.queuePending = ""
 			if err != nil {
 				p.notice = err.Error()
@@ -255,12 +263,16 @@ func (a *app) recallQueued(p *pane, conversation string, queued protocol.QueuedM
 		return
 	}
 	p.queuePending = queued.Id
+	ctx := p.sessionContext(a.ctx)
 	go func() {
-		message, err := a.api.RecallQueued(a.ctx, conversation, queued.Id)
+		message, err := a.api.RecallQueued(ctx, conversation, queued.Id)
 		if err != nil && client.Uncertain(err) {
-			message, err = a.api.RecallQueued(a.ctx, conversation, queued.Id)
+			message, err = a.api.RecallQueued(ctx, conversation, queued.Id)
 		}
 		a.update(func() {
+			if ctx.Err() != nil {
+				return
+			}
 			p.queuePending = ""
 			if err != nil {
 				p.notice = err.Error()

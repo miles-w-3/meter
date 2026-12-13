@@ -13,8 +13,7 @@ import (
 	"pi-workspace.local/workspace/internal/protocol"
 )
 
-// treePreview is deliberately read-only: moving a pane to a historical
-// position needs branch-aware, retry-safe submission and is not implemented yet.
+// treePreview holds navigation state until the user selects a position.
 type treePreview struct {
 	pane            uuid.UUID
 	loading         bool
@@ -257,7 +256,8 @@ func loadTreePreview(ctx context.Context, api treeHistoryClient, conversation st
 			parent = *branch.At
 			forks[parent] = true
 		}
-		var entries []protocol.Entry
+		var pages [][]protocol.Entry
+		count := 0
 		var before *string
 		cursors := make(map[string]bool)
 		for {
@@ -265,8 +265,9 @@ func loadTreePreview(ctx context.Context, api treeHistoryClient, conversation st
 			if err != nil {
 				return nil, err
 			}
-			entries = append(page.Entries, entries...)
-			if len(entries) > 10000 {
+			pages = append(pages, page.Entries)
+			count += len(page.Entries)
+			if count > 10000 {
 				return nil, fmt.Errorf("this conversation is too long to show its history")
 			}
 			if page.Before == nil {
@@ -277,6 +278,11 @@ func loadTreePreview(ctx context.Context, api treeHistoryClient, conversation st
 			}
 			cursors[*page.Before] = true
 			before = page.Before
+		}
+		// Pages arrive newest first, with chronological entries within each page.
+		entries := make([]protocol.Entry, 0, count)
+		for i := len(pages) - 1; i >= 0; i-- {
+			entries = append(entries, pages[i]...)
 		}
 		for _, entry := range entries {
 			if branch.ConversationId == conversation && treeEntryVisible(entry) {

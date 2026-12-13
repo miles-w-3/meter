@@ -248,3 +248,34 @@ func TestPinnedPaneCannotAccidentallySendToLiveConversation(t *testing.T) {
 		}
 	}
 }
+
+type pagedTree struct{ remaining int }
+
+func (*pagedTree) HistoryTree(context.Context, string) (protocol.HistoryTree, error) {
+	return protocol.HistoryTree{Branches: []protocol.HistoryBranch{{ConversationId: "1"}}}, nil
+}
+func (t *pagedTree) History(context.Context, string, *string) (protocol.HistoryPage, error) {
+	page := protocol.HistoryPage{Entries: make([]protocol.Entry, min(48, t.remaining))}
+	for i := len(page.Entries) - 1; i >= 0; i-- {
+		page.Entries[i] = protocol.Entry{Id: fmt.Sprint(t.remaining), Kind: "pi.user", Text: "hello"}
+		t.remaining--
+	}
+	if t.remaining > 0 {
+		cursor := fmt.Sprint(t.remaining)
+		page.Before = &cursor
+	}
+	return page, nil
+}
+func BenchmarkTreePreview(b *testing.B) {
+	for _, n := range []int{960, 4800, 9984} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				rows, err := loadTreePreview(b.Context(), &pagedTree{n}, "1")
+				if err != nil || len(rows) != n || rows[0].entryID != "1" || rows[n-1].entryID != fmt.Sprint(n) {
+					b.Fatalf("rows=%d err=%v", len(rows), err)
+				}
+			}
+		})
+	}
+}

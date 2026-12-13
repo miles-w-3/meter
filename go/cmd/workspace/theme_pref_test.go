@@ -10,6 +10,9 @@ import (
 
 func TestThemePreference(t *testing.T) {
 	data := t.TempDir()
+	if err := os.Chmod(data, 0700); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv(theme.EnvVar, "")
 	t.Cleanup(func() { _ = theme.Use("") })
 

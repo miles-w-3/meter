@@ -49,6 +49,8 @@ type blockRange struct {
 }
 
 type transcript struct {
+	committed                 projection.Cache[Block]
+	live                      []Block
 	blocks                    []blockRange
 	cache                     map[string]renderedBlock
 	expanded                  map[string]bool
@@ -60,62 +62,67 @@ type transcript struct {
 	streamLines               []string
 }
 
-func blocksFor(state client.State, expanded map[string]bool, hideThinking bool) []Block {
-	items := projection.Build(&state, hideThinking, expanded)
-	blocks := make([]Block, 0, len(items))
-	for _, item := range items {
-		block := Block{id: item.ID, kind: noticeBlock, text: item.Text}
-		entry := item.Entry
-		switch {
-		case item.Kind == projection.Tool:
-			block.kind, block.tool, block.target = toolBlock, item.Label, item.Target
-			if item.Live != nil {
-				block.status = item.Live.Status
-				block.stats = theme.LiveToolStats(item.Live.Status, item.Live.StartedAt, time.Now())
-			} else {
-				block.entry, block.clipped = entry.Id, value(entry.OutputClipped)
-				block.stats = theme.Stats(entry.DurationMs, entry.Tokens)
-				block.added, block.removed = value(entry.Added), value(entry.Removed)
-				block.diff = entry.Added != nil || entry.Removed != nil
-				if entry.ToolSucceeded != nil {
-					block.status = "✓"
-					if !*entry.ToolSucceeded {
-						block.status = "✗"
-					}
-				}
-			}
-		case item.Kind == projection.Message:
-			switch item.Label {
-			case "user":
-				block.kind = userBlock
-			case "assistant":
-				block.kind = assistantBlock
-			}
-			var sections []string
-			if entry != nil {
-				block.stats = theme.Stats(entry.DurationMs, entry.Tokens)
-				if count := value(entry.ImageCount); count > 0 {
-					sections = append(sections, plural(count, "image")+" attached")
-				}
-			}
-			for _, part := range item.Parts {
-				content := part.Text
-				if part.Thinking {
-					content = "> Thinking\n>\n> " + strings.ReplaceAll(content, "\n", "\n> ")
-				}
-				sections = append(sections, content)
-			}
-			if item.Text != "" {
-				sections = append(sections, item.Text)
-			}
-			if item.Error != "" {
-				sections = append(sections, "Error: "+item.Error)
-			}
-			block.text = strings.Join(sections, "\n\n")
-		}
-		blocks = append(blocks, block)
+func (t *transcript) blocksFor(state *client.State, hideThinking bool) []Block {
+	blocks := t.committed.Committed(state, hideThinking, blockFor)
+	clear(t.live)
+	t.live = t.live[:0]
+	for _, item := range t.committed.Live(&state.Current, hideThinking, t.expanded) {
+		t.live = append(t.live, blockFor(item))
 	}
 	return blocks
+}
+
+func blockFor(item projection.Item) Block {
+	block := Block{id: item.ID, kind: noticeBlock, text: item.Text}
+	entry := item.Entry
+	switch {
+	case item.Kind == projection.Tool:
+		block.kind, block.tool, block.target = toolBlock, item.Label, item.Target
+		if item.Live != nil {
+			block.status = item.Live.Status
+			block.stats = theme.LiveToolStats(item.Live.Status, item.Live.StartedAt, time.Now())
+		} else {
+			block.entry, block.clipped = entry.Id, value(entry.OutputClipped)
+			block.stats = theme.Stats(entry.DurationMs, entry.Tokens)
+			block.added, block.removed = value(entry.Added), value(entry.Removed)
+			block.diff = entry.Added != nil || entry.Removed != nil
+			if entry.ToolSucceeded != nil {
+				block.status = "✓"
+				if !*entry.ToolSucceeded {
+					block.status = "✗"
+				}
+			}
+		}
+	case item.Kind == projection.Message:
+		switch item.Label {
+		case "user":
+			block.kind = userBlock
+		case "assistant":
+			block.kind = assistantBlock
+		}
+		var sections []string
+		if entry != nil {
+			block.stats = theme.Stats(entry.DurationMs, entry.Tokens)
+			if count := value(entry.ImageCount); count > 0 {
+				sections = append(sections, plural(count, "image")+" attached")
+			}
+		}
+		for _, part := range item.Parts {
+			content := part.Text
+			if part.Thinking {
+				content = "> Thinking\n>\n> " + strings.ReplaceAll(content, "\n", "\n> ")
+			}
+			sections = append(sections, content)
+		}
+		if item.Text != "" {
+			sections = append(sections, item.Text)
+		}
+		if item.Error != "" {
+			sections = append(sections, "Error: "+item.Error)
+		}
+		block.text = strings.Join(sections, "\n\n")
+	}
+	return block
 }
 
 func (m *Model) refresh() {
@@ -133,31 +140,39 @@ func (m *Model) refresh() {
 	if t.expanded == nil {
 		t.expanded = make(map[string]bool)
 	}
-	blocks := blocksFor(m.state, t.expanded, m.options.HideThinking)
+	blocks := t.blocksFor(&m.state, m.options.HideThinking)
 	previous := t.blocks
-	bottomChanged := len(previous) == 0 && len(blocks) > 0
-	if len(previous) > 0 && len(blocks) > 0 {
-		bottomChanged = bottomChanged || previous[len(previous)-1].block != blocks[len(blocks)-1]
+	count := len(blocks) + len(t.live)
+	at := func(i int) Block {
+		if i < len(blocks) {
+			return blocks[i]
+		}
+		return t.live[i-len(blocks)]
+	}
+	bottomChanged := len(previous) == 0 && count > 0
+	if len(previous) > 0 && count > 0 {
+		bottomChanged = bottomChanged || previous[len(previous)-1].block != at(count-1)
 	}
 	t.blocks = t.blocks[:0]
 	t.total = 0
-	for i, block := range blocks {
+	for i := range count {
+		block := at(i)
 		expanded := t.expanded[block.id]
 		cached, ok := t.cache[block.id]
 		if !ok || cached.block != block || cached.expanded != expanded {
 			cached = renderedBlock{block, expanded, m.renderBlock(block, expanded)}
 			t.cache[block.id] = cached
 		}
-		if i > 0 && (block.kind != toolBlock || blocks[i-1].kind != toolBlock || t.expanded[blocks[i-1].id] && blocks[i-1].text != "") {
+		if i > 0 && (block.kind != toolBlock || at(i-1).kind != toolBlock || t.expanded[at(i-1).id] && at(i-1).text != "") {
 			t.total++
 		}
 		t.blocks = append(t.blocks, blockRange{block, t.total, cached.lines})
 		t.total += len(cached.lines)
 	}
-	if len(t.cache) != len(blocks) {
-		active := make(map[string]bool, len(blocks))
-		for _, block := range blocks {
-			active[block.id] = true
+	if len(t.cache) != count {
+		active := make(map[string]bool, count)
+		for i := range count {
+			active[at(i).id] = true
 		}
 		for id := range t.cache {
 			if !active[id] {

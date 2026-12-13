@@ -86,10 +86,8 @@ func BuildEntries(entries []protocol.Entry, hideThinking bool) ([]Item, map[stri
 // BuildLive projects running tools and streaming content. It does not mutate the cached call map.
 func BuildLive(view *protocol.ConversationView, hideThinking bool, expanded map[string]bool, completed map[string]bool, committedCalls map[string]string) []Item {
 	items := make([]Item, 0, len(view.Tools)+2)
-	calls := make(map[string]string, len(committedCalls))
-	for k, v := range committedCalls {
-		calls[k] = v
-	}
+	// Track the bounded live slots instead of copying every historical call.
+	liveCalls := make(map[string]bool, len(view.Tools))
 	for i, tool := range view.Tools {
 		callID, taskID, entryID := deref(tool.CallId), deref(tool.TaskId), deref(tool.EntryId)
 		fallback := "live:" + deref(view.AbortTarget) + ":" + strconv.Itoa(i) + ":" + tool.Name
@@ -105,9 +103,9 @@ func BuildLive(view *protocol.ConversationView, hideThinking bool, expanded map[
 				moveExpansion(expanded, "task:"+taskID, key)
 			}
 			if entryID == "" && tool.Status == "done" {
-				entryID = calls[callID]
+				entryID = committedCalls[callID]
 			}
-			delete(calls, callID)
+			liveCalls[callID] = true
 		}
 		moveExpansion(expanded, fallback, key)
 		if entryID != "" {
@@ -124,8 +122,12 @@ func BuildLive(view *protocol.ConversationView, hideThinking bool, expanded map[
 		})
 	}
 	// A coalesced update can commit a tool and remove its live slot at once.
-	for callID, entryID := range calls {
-		moveExpansion(expanded, "call:"+callID, entryID)
+	for key := range expanded {
+		if callID, ok := strings.CutPrefix(key, "call:"); ok && !liveCalls[callID] {
+			if id := committedCalls[callID]; id != "" {
+				moveExpansion(expanded, key, id)
+			}
+		}
 	}
 
 	partial := Item{ID: PartialID, Label: "assistant", Text: clean(deref(view.Partial))}
@@ -183,4 +185,40 @@ func clean(text string) string {
 		}
 		return -1
 	}, text)
+}
+
+// Cache retains only the frontend representation of committed items.
+// The caller resets it when frontend-specific display options change.
+type Cache[T any] struct {
+	state     *client.State
+	revision  uint64
+	first     *protocol.Entry
+	count     int
+	hidden    bool
+	items     []T
+	completed map[string]bool
+	calls     map[string]string
+}
+
+func (c *Cache[T]) Committed(s *client.State, hide bool, convert func(Item) T) []T {
+	entries := s.Current.Entries
+	var first *protocol.Entry
+	if len(entries) > 0 {
+		first = &entries[0]
+	}
+	if c.state != s || c.revision != s.Revision() || c.first != first || c.count != len(entries) || c.hidden != hide {
+		items, completed, calls := BuildEntries(s.Entries(), hide)
+		*c = Cache[T]{
+			state: s, revision: s.Revision(), first: first, count: len(entries), hidden: hide,
+			items: make([]T, len(items)), completed: completed, calls: calls,
+		}
+		for i, item := range items {
+			c.items[i] = convert(item)
+		}
+	}
+	return c.items
+}
+
+func (c *Cache[T]) Live(view *protocol.ConversationView, hide bool, expanded map[string]bool) []Item {
+	return BuildLive(view, hide, expanded, c.completed, c.calls)
 }

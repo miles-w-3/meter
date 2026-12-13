@@ -15,6 +15,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"pi-workspace.local/workspace/internal/client"
 	"pi-workspace.local/workspace/internal/protocol"
+	"pi-workspace.local/workspace/internal/testfixture"
 	"pi-workspace.local/workspace/internal/theme"
 )
 
@@ -354,12 +355,11 @@ func TestRunningStatusSweepsTheMeter(t *testing.T) {
 
 func TestRunningToolElapsedDuration(t *testing.T) {
 	var view protocol.ConversationView
-	payload := fmt.Sprintf(`{"conversationId":"1","status":"running","partial":null,"entries":[],"tools":[{"name":"bash","status":"running","startedAt":%d}]}`, time.Now().Add(-11*time.Second).UnixMilli())
-	if err := json.Unmarshal([]byte(payload), &view); err != nil {
-		t.Fatal(err)
-	}
-	blocks := blocksFor(client.State{Current: view}, map[string]bool{}, false)
-	if len(blocks) != 1 || blocks[0].stats != "11s" {
+	view = testfixture.RunningTool()
+	var tr transcript
+	tr.blocksFor(&client.State{Current: view}, false)
+	blocks := tr.live
+	if len(blocks) != 1 || !testfixture.HasElapsedSeconds(blocks[0].stats) {
 		t.Fatalf("running tool duration missing: %+v", blocks)
 	}
 }
@@ -388,5 +388,40 @@ func TestTranscriptDisplaysSharedContent(t *testing.T) {
 	view = ansi.Strip(m.View().Content)
 	if strings.Contains(view, "Reasoning in progress") || !strings.Contains(view, "Answer") {
 		t.Fatal("thinking setting must hide only reasoning")
+	}
+}
+
+func TestRefreshReusesHistoryAcrossLiveUpdates(t *testing.T) {
+	m := testModel()
+	m.state.Apply(client.Event{View: &protocol.ConversationView{Entries: []protocol.Entry{{Id: "2", Kind: "pi.user", Text: "hello"}}}})
+	first := m.transcript.blocksFor(&m.state, false)
+	partial := "streaming"
+	m.state.Apply(client.Event{View: &protocol.ConversationView{Partial: &partial}, EntriesUnchanged: true})
+	next := m.transcript.blocksFor(&m.state, false)
+	if len(next) != 1 || &next[0] != &first[0] || len(m.transcript.live) != 1 || m.transcript.live[0].text != partial {
+		t.Fatalf("unexpected live refresh: %+v", next)
+	}
+	cursor := "older"
+	m.state.Before = &cursor
+	m.state.Prepend(&cursor, protocol.HistoryPage{Entries: []protocol.Entry{{Id: "1", Kind: "pi.user", Text: "older"}}})
+	got := m.transcript.blocksFor(&m.state, false)
+	if len(got) != 2 || got[0].text != "older" {
+		t.Fatalf("missing older history: %+v", got)
+	}
+}
+
+func BenchmarkCommittedRefresh(b *testing.B) {
+	for _, n := range []int{48, 480, 1920} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			m := testModel()
+			for i := range n {
+				m.state.Current.Entries = append(m.state.Current.Entries, protocol.Entry{Id: fmt.Sprint(i + 1), Kind: "pi.user", Text: strings.Repeat("abcd ", 40)})
+			}
+			m.refresh()
+			b.ReportAllocs()
+			for b.Loop() {
+				m.refresh()
+			}
+		})
 	}
 }

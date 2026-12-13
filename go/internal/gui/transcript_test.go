@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"pi-workspace.local/workspace/internal/client"
 	"pi-workspace.local/workspace/internal/protocol"
+	"pi-workspace.local/workspace/internal/testfixture"
 )
 
 func TestTranscriptMarkdownAndFade(t *testing.T) {
@@ -106,18 +107,26 @@ func TestTranscriptCachesCommittedMessages(t *testing.T) {
 	p := &pane{connected: true}
 	p.state.Apply(view("First"))
 	a := &app{}
-	first, _ := a.committedMessages(p, &p.state)
-	again, _ := a.committedMessages(p, &p.state)
+	first := a.committedMessages(p, &p.state)
+	again := a.committedMessages(p, &p.state)
 	if len(first) != 1 || &first[0] != &again[0] {
 		t.Fatal("an unchanged state rebuilt its messages")
 	}
+	partial := "more"
+	update := view("First")
+	update.EntriesUnchanged = true
+	update.View.Partial = &partial
+	p.state.Apply(update)
+	if got := a.committedMessages(p, &p.state); &got[0] != &first[0] {
+		t.Fatal("streaming update rebuilt committed messages")
+	}
 	p.state.Apply(view("First", "Second"))
-	next, _ := a.committedMessages(p, &p.state)
+	next := a.committedMessages(p, &p.state)
 	if len(next) != 2 || next[1].text != "Second" {
 		t.Fatalf("new entries missing: %+v", next)
 	}
 	a.hideThinking = true
-	if hidden, _ := a.committedMessages(p, &p.state); &hidden[0] == &next[0] {
+	if hidden := a.committedMessages(p, &p.state); &hidden[0] == &next[0] {
 		t.Fatal("a display setting change reused stale messages")
 	}
 }
@@ -372,17 +381,14 @@ func TestThinkingRendersMarkdown(t *testing.T) {
 
 func TestRunningToolElapsedDuration(t *testing.T) {
 	p := &pane{connected: true}
-	payload := fmt.Sprintf(`{"conversationId":"1","status":"running","partial":null,"entries":[],"tools":[{"name":"bash","status":"running","startedAt":%d}]}`, time.Now().Add(-11*time.Second).UnixMilli())
-	if err := json.Unmarshal([]byte(payload), &p.state.Current); err != nil {
-		t.Fatal(err)
-	}
+	p.state.Current = testfixture.RunningTool()
 	a := &app{}
 	driver := ui.NewTester(func(c *ui.Context) {
 		c.SetTheme(theme)
 		a.transcript(c, p, "1")
 	}, 600, 300)
 	driver.Frame()
-	if !driver.HasText("11s") {
+	if !testfixture.HasElapsedSeconds(driver.Texts()...) {
 		t.Fatalf("running tool duration missing: %v", driver.Texts())
 	}
 }
@@ -397,21 +403,6 @@ func TestTranscriptDisplaysRunFailure(t *testing.T) {
 	driver.Frame()
 	if !driver.HasText(failure) {
 		t.Fatalf("missing run failure: %v", driver.Texts())
-	}
-}
-
-func TestCommittedCacheSurvivesStreamingUpdate(t *testing.T) {
-	a := &app{}
-	p := &pane{}
-	view := protocol.ConversationView{Entries: []protocol.Entry{{Id: "1", Kind: "pi.assistant", Text: "hello"}}}
-	p.state.Apply(client.Event{View: &view})
-	first, _ := a.committedMessages(p, &p.state)
-	partial := "more"
-	view.Partial = &partial
-	p.state.Apply(client.Event{View: &view, EntriesUnchanged: true})
-	next, _ := a.committedMessages(p, &p.state)
-	if &first[0] != &next[0] {
-		t.Fatal("streaming-only update rebuilt committed transcript")
 	}
 }
 

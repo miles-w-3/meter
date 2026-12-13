@@ -8,6 +8,9 @@ import (
 
 func TestDictationEngineSelection(t *testing.T) {
 	data := t.TempDir()
+	if err := os.Chmod(data, 0700); err != nil {
+		t.Fatal(err)
+	}
 	engine, err := loadDictationEngine(data)
 	if err != nil || engine != "nano" {
 		t.Fatalf("default = %q, %v; want nano", engine, err)

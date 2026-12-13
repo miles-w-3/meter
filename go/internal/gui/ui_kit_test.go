@@ -10,10 +10,10 @@ func TestFriendlyError(t *testing.T) {
 	for in, want := range map[string]string{
 		"": "",
 		"dial unix /tmp/meter.sock: connect: connection refused": "Couldn't reach the meter service. Check Settings → Connection.",
-		"unexpected EOF": "Couldn't reach the meter service. Check Settings → Connection.",
-		"layout conflict": "Layout conflict",
+		"unexpected EOF":          "Couldn't reach the meter service. Check Settings → Connection.",
+		"layout conflict":         "Layout conflict",
 		"first line\nsecond line": "First line",
-		"élan": "Élan",
+		"élan":                    "Élan",
 	} {
 		if got, _ := friendlyError(in); got != want {
 			t.Errorf("friendlyError(%q) = %q, want %q", in, got, want)

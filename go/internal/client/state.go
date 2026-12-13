@@ -37,12 +37,9 @@ func (s *State) Apply(event Event) {
 			break
 		}
 	}
-	switch {
-	case firstOverlap >= 0:
+	if firstOverlap >= 0 {
 		s.older = previous[:firstOverlap]
-	case len(previous) == 0 || event.Reset:
-		s.older, s.Before = nil, next.Before
-	default:
+	} else {
 		// An update can move the bounded live window past the entire old view.
 		// The new cursor can fill the missing range without inventing order.
 		s.older, s.Before = nil, next.Before

@@ -118,41 +118,21 @@ func (a *app) transcript(c *ui.Context, p *pane, conversationID string) {
 }
 
 // Cache the projection of committed entries separately from live content.
-type transcriptKey struct {
-	state        *client.State
-	revision     uint64
-	first        *protocol.Entry
-	count        int
-	hideThinking bool
-	diffLayout   int
-	diffInline   string
-}
 type transcriptCache struct {
-	valid     bool
-	key       transcriptKey
-	messages  []message
-	completed map[string]bool
-	calls     map[string]string
+	transcript.Cache[message]
+	diffLayout int
+	diffInline string
 }
 
-func (a *app) committedMessages(p *pane, state *client.State) ([]message, map[string]bool) {
-	key := transcriptKey{state: state, revision: state.Revision(), count: len(state.Current.Entries), hideThinking: a.hideThinking, diffLayout: a.diffLayout, diffInline: a.diffInline}
-	if key.count > 0 {
-		key.first = &state.Current.Entries[0]
+func (a *app) committedMessages(p *pane, state *client.State) []message {
+	cache := &p.transcriptCache
+	if cache.diffLayout != a.diffLayout || cache.diffInline != a.diffInline {
+		*cache = transcriptCache{diffLayout: a.diffLayout, diffInline: a.diffInline}
 	}
-	if p.transcriptCache.valid && p.transcriptCache.key == key {
-		return p.transcriptCache.messages, p.transcriptCache.completed
-	}
-	items, completed, calls := transcript.BuildEntries(state.Entries(), a.hideThinking)
-	messages := make([]message, 0, len(items))
-	for _, item := range items {
-		messages = append(messages, a.transcriptMessage(item))
-	}
-	p.transcriptCache = transcriptCache{valid: true, key: key, messages: messages, completed: completed, calls: calls}
-	return messages, completed
+	return cache.Committed(state, a.hideThinking, a.transcriptMessage)
 }
-func (a *app) liveMessages(p *pane, state *client.State, completed map[string]bool) []message {
-	items := transcript.BuildLive(&state.Current, a.hideThinking, p.expandedTools, completed, p.transcriptCache.calls)
+func (a *app) liveMessages(p *pane, state *client.State) []message {
+	items := p.transcriptCache.Live(&state.Current, a.hideThinking, p.expandedTools)
 	messages := make([]message, 0, len(items))
 	for _, item := range items {
 		messages = append(messages, a.transcriptMessage(item))
@@ -171,8 +151,8 @@ func (a *app) transcriptState(c *ui.Context, p *pane, conversationID string, sta
 		}
 		p.thinkingRun = run
 	}
-	committed, completed := a.committedMessages(p, state)
-	live := a.liveMessages(p, state, completed)
+	committed := a.committedMessages(p, state)
+	live := a.liveMessages(p, state)
 	count := len(committed) + len(live)
 	at := func(i int) message {
 		if i < len(committed) {

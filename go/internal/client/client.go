@@ -565,12 +565,7 @@ func (o *frameOrder) accept(data []byte) (Event, error) {
 	if frame.View.PartialBlocks != nil {
 		o.blocks = *frame.View.PartialBlocks
 		if frame.View.Partial == nil {
-			var text string
-			for _, block := range o.blocks {
-				if block.Type == "text" {
-					text += block.Text
-				}
-			}
+			text := partialText(o.blocks)
 			if text != "" {
 				frame.View.Partial = &text
 			}
@@ -614,4 +609,27 @@ func (c *Client) EntryImages(ctx context.Context, conversation, entry string) ([
 		return nil, responseError(res.StatusCode(), res.Body)
 	}
 	return res.JSON200.Images, nil
+}
+
+// Reuse the common single text block. Join interleaved text only once.
+func partialText(blocks []protocol.TranscriptBlock) string {
+	var text string
+	size := 0
+	for _, block := range blocks {
+		if block.Type == "text" && block.Text != "" {
+			text = block.Text
+			size += len(text)
+		}
+	}
+	if size == len(text) {
+		return text
+	}
+	var b strings.Builder
+	b.Grow(size)
+	for _, block := range blocks {
+		if block.Type == "text" {
+			b.WriteString(block.Text)
+		}
+	}
+	return b.String()
 }

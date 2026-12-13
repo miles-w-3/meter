@@ -296,7 +296,7 @@ async function regular() {
   assert.equal((await submit(fullConversation, input(fullText, "full-text"))).status, 202);
   const fullFrame = await waitFor(fullWatch, (f) => entries(f).some((e) => e.kind === "pi.user"), "long user message");
   const fullEntry = entries(fullFrame).find((e) => e.kind === "pi.user");
-  assert.notEqual(fullEntry.text, fullText, "transcript projection should be clipped");
+  assert.equal(fullEntry.text, fullText, "transcript projection should preserve the full user message");
   assert.deepEqual((await request(pathOf(fullConversation) + "/entries/" + fullEntry.id + "/message")).value, { content: fullText, images: [] });
   fullWatch.ws.close();
 

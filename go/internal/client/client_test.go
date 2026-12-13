@@ -3,8 +3,10 @@ package client
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"pi-workspace.local/workspace/internal/protocol"
@@ -174,5 +176,33 @@ func TestPartialDeltas(t *testing.T) {
 	order = frameOrder{id: "1"}
 	if got := accept(snapshot); (*got.PartialBlocks)[0].Text != "plan" {
 		t.Fatal("reconnect lost snapshot")
+	}
+}
+
+func TestPartialText(t *testing.T) {
+	blocks := []protocol.TranscriptBlock{{Type: "thinking", Text: "hidden"}, {Type: "text", Text: "one"}, {Type: "thinking", Text: "skip"}, {Type: "text", Text: " two"}}
+	for i, want := range []string{"", "", "one", "one", "one two"} {
+		if got := partialText(blocks[:i]); got != want {
+			t.Fatalf("%d blocks: got %q, want %q", i, got, want)
+		}
+	}
+}
+
+func BenchmarkPartialDelta(b *testing.B) {
+	for _, n := range []int{1, 16, 64} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			blocks := make([]protocol.TranscriptBlock, n)
+			for i := range blocks {
+				blocks[i] = protocol.TranscriptBlock{Type: "text", Text: strings.Repeat("a", 65536/n)}
+			}
+			data := []byte(`{"type":"update","generation":"g","revision":1,"appendPartial":true,"view":{"conversationId":"1","partialBlocks":[{"type":"text","text":"x"}]}}`)
+			b.ReportAllocs()
+			for b.Loop() {
+				o := frameOrder{id: "1", boot: "g", blocks: blocks}
+				if _, err := o.accept(data); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }

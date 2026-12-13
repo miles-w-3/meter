@@ -16,6 +16,9 @@ import (
 )
 
 func TestProjectClosePersistsAcrossDaemonRestart(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts the daemon twice")
+	}
 	root, err := filepath.Abs("../../..")
 	if err != nil {
 		t.Fatal(err)

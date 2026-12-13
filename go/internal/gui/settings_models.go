@@ -159,7 +159,7 @@ func (a *app) providerRow(c *ui.Context, p protocol.ProviderInfo) {
 			}
 			if p.Enabled != nil {
 				value := *p.Enabled
-				ui.Switch(c, &value).Label("Use "+clean(p.Name)).Disabled(a.modelsLoading)
+				ui.Switch(c, &value).Label("Use " + clean(p.Name)).Disabled(a.modelsLoading)
 				if value != *p.Enabled {
 					a.setProvider(p.Id, value)
 				}

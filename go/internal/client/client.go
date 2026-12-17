@@ -206,6 +206,28 @@ func (c *Client) SetDefaults(ctx context.Context, input protocol.DefaultSettings
 	return protocol.Settings{}, responseError(res.StatusCode(), res.GetBody())
 }
 
+func (c *Client) Utility(ctx context.Context) (protocol.UtilitySettings, error) {
+	res, err := c.api.GetUtilityWithResponse(ctx)
+	if err != nil {
+		return protocol.UtilitySettings{}, err
+	}
+	if body := res.GetJSON200(); body != nil {
+		return *body, nil
+	}
+	return protocol.UtilitySettings{}, responseError(res.StatusCode(), res.GetBody())
+}
+
+func (c *Client) SetUtility(ctx context.Context, input protocol.UtilitySettings) (protocol.UtilitySettings, error) {
+	res, err := c.api.SetUtilityWithResponse(ctx, input)
+	if err != nil {
+		return protocol.UtilitySettings{}, err
+	}
+	if body := res.GetJSON200(); body != nil {
+		return *body, nil
+	}
+	return protocol.UtilitySettings{}, responseError(res.StatusCode(), res.GetBody())
+}
+
 func (c *Client) Stop(ctx context.Context) error {
 	res, err := c.api.StopServerWithResponse(ctx)
 	if err != nil {

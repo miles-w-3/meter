@@ -96,11 +96,15 @@ func (a *app) backendPanel(c *ui.Context) {
 			})
 			ui.Row(c).Justify(ui.End).Children(func() {
 				if action(c, "Done", false) {
+					a.stopSpeechPreview()
 					a.backendOpen = false
 				}
 			})
 		})
 	})
+	if !a.backendOpen {
+		a.stopSpeechPreview()
+	}
 }
 
 // settingsItem selects a page and loads what it shows, so each page is
@@ -113,6 +117,9 @@ func (a *app) settingsItem(c *ui.Context, section, label string) {
 	}
 	row.Children(func() { text(c, label, 13, ink) })
 	if row.Clicked() {
+		if section != "voice" {
+			a.stopSpeechPreview()
+		}
 		a.settingsSection = section
 		a.loadSettingsSection(section)
 	}

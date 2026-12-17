@@ -478,6 +478,84 @@ func (e SettingsSource) Valid() bool {
 	}
 }
 
+// Defines values for SpeechSettingSpeed.
+const (
+	SpeechSettingSpeedN100 SpeechSettingSpeed = 100
+	SpeechSettingSpeedN110 SpeechSettingSpeed = 110
+	SpeechSettingSpeedN115 SpeechSettingSpeed = 115
+	SpeechSettingSpeedN120 SpeechSettingSpeed = 120
+	SpeechSettingSpeedN125 SpeechSettingSpeed = 125
+)
+
+// Valid indicates whether the value is a known member of the SpeechSettingSpeed enum.
+func (e SpeechSettingSpeed) Valid() bool {
+	switch e {
+	case SpeechSettingSpeedN100:
+		return true
+	case SpeechSettingSpeedN110:
+		return true
+	case SpeechSettingSpeedN115:
+		return true
+	case SpeechSettingSpeedN120:
+		return true
+	case SpeechSettingSpeedN125:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SpeechSettingTableMode.
+const (
+	SpeechSettingTableModeAdaptive SpeechSettingTableMode = "adaptive"
+	SpeechSettingTableModeAnnounce SpeechSettingTableMode = "announce"
+	SpeechSettingTableModeRead     SpeechSettingTableMode = "read"
+	SpeechSettingTableModeSkip     SpeechSettingTableMode = "skip"
+)
+
+// Valid indicates whether the value is a known member of the SpeechSettingTableMode enum.
+func (e SpeechSettingTableMode) Valid() bool {
+	switch e {
+	case SpeechSettingTableModeAdaptive:
+		return true
+	case SpeechSettingTableModeAnnounce:
+		return true
+	case SpeechSettingTableModeRead:
+		return true
+	case SpeechSettingTableModeSkip:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SpeechStatusSpeed.
+const (
+	SpeechStatusSpeedN100 SpeechStatusSpeed = 100
+	SpeechStatusSpeedN110 SpeechStatusSpeed = 110
+	SpeechStatusSpeedN115 SpeechStatusSpeed = 115
+	SpeechStatusSpeedN120 SpeechStatusSpeed = 120
+	SpeechStatusSpeedN125 SpeechStatusSpeed = 125
+)
+
+// Valid indicates whether the value is a known member of the SpeechStatusSpeed enum.
+func (e SpeechStatusSpeed) Valid() bool {
+	switch e {
+	case SpeechStatusSpeedN100:
+		return true
+	case SpeechStatusSpeedN110:
+		return true
+	case SpeechStatusSpeedN115:
+		return true
+	case SpeechStatusSpeedN120:
+		return true
+	case SpeechStatusSpeedN125:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for SpeechStatusStatus.
 const (
 	SpeechStatusStatusModelMissing  SpeechStatusStatus = "model_missing"
@@ -493,6 +571,30 @@ func (e SpeechStatusStatus) Valid() bool {
 	case SpeechStatusStatusReady:
 		return true
 	case SpeechStatusStatusWorkerMissing:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for SpeechStatusTableMode.
+const (
+	SpeechStatusTableModeAdaptive SpeechStatusTableMode = "adaptive"
+	SpeechStatusTableModeAnnounce SpeechStatusTableMode = "announce"
+	SpeechStatusTableModeRead     SpeechStatusTableMode = "read"
+	SpeechStatusTableModeSkip     SpeechStatusTableMode = "skip"
+)
+
+// Valid indicates whether the value is a known member of the SpeechStatusTableMode enum.
+func (e SpeechStatusTableMode) Valid() bool {
+	switch e {
+	case SpeechStatusTableModeAdaptive:
+		return true
+	case SpeechStatusTableModeAnnounce:
+		return true
+	case SpeechStatusTableModeRead:
+		return true
+	case SpeechStatusTableModeSkip:
 		return true
 	default:
 		return false
@@ -645,6 +747,7 @@ type Conversation struct {
 	ProjectId    *openapi_types.UUID `json:"projectId,omitempty"`
 	Selection    *Selection          `json:"selection,omitempty"`
 	Title        *string             `json:"title,omitempty"`
+	TitlePending *bool               `json:"titlePending,omitempty"`
 }
 
 // ConversationFrame defines model for ConversationFrame.
@@ -1122,18 +1225,36 @@ type SettingsSource string
 
 // SpeechSetting defines model for SpeechSetting.
 type SpeechSetting struct {
-	Enabled bool `json:"enabled"`
+	Enabled             *bool                   `json:"enabled,omitempty"`
+	ReadWhileGenerating *bool                   `json:"readWhileGenerating,omitempty"`
+	Speed               *SpeechSettingSpeed     `json:"speed,omitempty"`
+	TableMode           *SpeechSettingTableMode `json:"tableMode,omitempty"`
 }
+
+// SpeechSettingSpeed defines model for SpeechSetting.Speed.
+type SpeechSettingSpeed float32
+
+// SpeechSettingTableMode defines model for SpeechSetting.TableMode.
+type SpeechSettingTableMode string
 
 // SpeechStatus defines model for SpeechStatus.
 type SpeechStatus struct {
-	Downloading bool               `json:"downloading"`
-	Enabled     bool               `json:"enabled"`
-	Status      SpeechStatusStatus `json:"status"`
+	Downloading         bool                  `json:"downloading"`
+	Enabled             bool                  `json:"enabled"`
+	ReadWhileGenerating bool                  `json:"readWhileGenerating"`
+	Speed               SpeechStatusSpeed     `json:"speed"`
+	Status              SpeechStatusStatus    `json:"status"`
+	TableMode           SpeechStatusTableMode `json:"tableMode"`
 }
+
+// SpeechStatusSpeed defines model for SpeechStatus.Speed.
+type SpeechStatusSpeed float32
 
 // SpeechStatusStatus defines model for SpeechStatus.Status.
 type SpeechStatusStatus string
+
+// SpeechStatusTableMode defines model for SpeechStatus.TableMode.
+type SpeechStatusTableMode string
 
 // StorageInfo defines model for StorageInfo.
 type StorageInfo struct {
@@ -1217,6 +1338,13 @@ type UserMessage struct {
 	Images  []ImageAttachment `json:"images"`
 }
 
+// UtilitySettings defines model for UtilitySettings.
+type UtilitySettings struct {
+	Enabled       bool          `json:"enabled"`
+	Model         *ModelRef     `json:"model"`
+	ThinkingLevel ThinkingLevel `json:"thinkingLevel"`
+}
+
 // GetEntriesParams defines parameters for GetEntries.
 type GetEntriesParams struct {
 	Before *string `form:"before,omitempty" json:"before,omitempty"`
@@ -1267,6 +1395,9 @@ type SetDefaultsJSONRequestBody = DefaultSettings
 
 // UpdateToolsJSONRequestBody defines body for UpdateTools for application/json ContentType.
 type UpdateToolsJSONRequestBody = ToolSettingsChange
+
+// SetUtilityJSONRequestBody defines body for SetUtility for application/json ContentType.
+type SetUtilityJSONRequestBody = UtilitySettings
 
 // SetSpeechSettingsJSONRequestBody defines body for SetSpeechSettings for application/json ContentType.
 type SetSpeechSettingsJSONRequestBody = SpeechSetting
@@ -1612,6 +1743,17 @@ type ClientInterface interface {
 	// UpdateTools performs a PATCH /v1/settings/tools (the `UpdateTools` operationId) request.
 	// Takes a body of the `application/json` content type.
 	UpdateTools(ctx context.Context, body UpdateToolsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetUtility performs a GET /v1/settings/utility (the `GetUtility` operationId) request.
+	GetUtility(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetUtilityWithBody performs a PUT /v1/settings/utility (the `SetUtility` operationId) request,
+	// with any type of body and a specified content type.
+	SetUtilityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SetUtility performs a PUT /v1/settings/utility (the `SetUtility` operationId) request.
+	// Takes a body of the `application/json` content type.
+	SetUtility(ctx context.Context, body SetUtilityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// InstallSpeech performs a POST /v1/tts/install (the `InstallSpeech` operationId) request.
 	InstallSpeech(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2253,6 +2395,47 @@ func (c *Client) UpdateToolsWithBody(ctx context.Context, contentType string, bo
 // Takes a body of the `application/json` content type.
 func (c *Client) UpdateTools(ctx context.Context, body UpdateToolsJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewUpdateToolsRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetUtility performs a GET /v1/settings/utility (the `GetUtility` operationId) request.
+func (c *Client) GetUtility(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetUtilityRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetUtilityWithBody performs a PUT /v1/settings/utility (the `SetUtility` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) SetUtilityWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetUtilityRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SetUtility performs a PUT /v1/settings/utility (the `SetUtility` operationId) request.
+// Takes a body of the `application/json` content type.
+func (c *Client) SetUtility(ctx context.Context, body SetUtilityJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSetUtilityRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -3690,6 +3873,73 @@ func NewUpdateToolsRequestWithBody(server string, contentType string, body io.Re
 	return req, nil
 }
 
+// NewGetUtilityRequest constructs an http.Request for the GetUtility method
+func NewGetUtilityRequest(server string) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/settings/utility")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewSetUtilityRequest calls the generic SetUtility builder with application/json body
+func NewSetUtilityRequest(server string, body SetUtilityJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSetUtilityRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSetUtilityRequestWithBody constructs an http.Request for the SetUtility method, with any body, and a specified content type
+func NewSetUtilityRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/settings/utility")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewInstallSpeechRequest constructs an http.Request for the InstallSpeech method
 func NewInstallSpeechRequest(server string) (*http.Request, error) {
 	var err error
@@ -4138,6 +4388,21 @@ type ClientWithResponsesInterface interface {
 	// UpdateToolsWithResponse performs a PATCH /v1/settings/tools (the `UpdateTools` operationId) request.
 	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
 	UpdateToolsWithResponse(ctx context.Context, body UpdateToolsJSONRequestBody, reqEditors ...RequestEditorFn) (*UpdateToolsResponse, error)
+
+	// GetUtilityWithResponse performs a GET /v1/settings/utility (the `GetUtility` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	GetUtilityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetUtilityResponse, error)
+
+	// SetUtilityWithBodyWithResponse performs a PUT /v1/settings/utility (the `SetUtility` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	SetUtilityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetUtilityResponse, error)
+
+	// SetUtilityWithResponse performs a PUT /v1/settings/utility (the `SetUtility` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	SetUtilityWithResponse(ctx context.Context, body SetUtilityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetUtilityResponse, error)
 
 	// InstallSpeechWithResponse performs a POST /v1/tts/install (the `InstallSpeech` operationId) request.
 	//
@@ -6368,6 +6633,144 @@ func (r UpdateToolsResponse) ContentType() string {
 	return ""
 }
 
+type GetUtilityResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *UtilitySettings
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Problem
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Problem
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Problem
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetUtilityResponse) GetJSON200() *UtilitySettings {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetUtilityResponse) GetJSON400() *Problem {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetUtilityResponse) GetJSON404() *Problem {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r GetUtilityResponse) GetJSON409() *Problem {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetUtilityResponse) GetJSON500() *Problem {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r GetUtilityResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetUtilityResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetUtilityResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetUtilityResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type SetUtilityResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *UtilitySettings
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Problem
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Problem
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Problem
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SetUtilityResponse) GetJSON200() *UtilitySettings {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SetUtilityResponse) GetJSON400() *Problem {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SetUtilityResponse) GetJSON404() *Problem {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SetUtilityResponse) GetJSON409() *Problem {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r SetUtilityResponse) GetJSON500() *Problem {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r SetUtilityResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SetUtilityResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SetUtilityResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SetUtilityResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type InstallSpeechResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -7217,6 +7620,39 @@ func (c *ClientWithResponses) UpdateToolsWithResponse(ctx context.Context, body 
 		return nil, err
 	}
 	return ParseUpdateToolsResponse(rsp)
+}
+
+// GetUtilityWithResponse performs a GET /v1/settings/utility (the `GetUtility` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) GetUtilityWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetUtilityResponse, error) {
+	rsp, err := c.GetUtility(ctx, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetUtilityResponse(rsp)
+}
+
+// SetUtilityWithBodyWithResponse performs a PUT /v1/settings/utility (the `SetUtility` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) SetUtilityWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SetUtilityResponse, error) {
+	rsp, err := c.SetUtilityWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetUtilityResponse(rsp)
+}
+
+// SetUtilityWithResponse performs a PUT /v1/settings/utility (the `SetUtility` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) SetUtilityWithResponse(ctx context.Context, body SetUtilityJSONRequestBody, reqEditors ...RequestEditorFn) (*SetUtilityResponse, error) {
+	rsp, err := c.SetUtility(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSetUtilityResponse(rsp)
 }
 
 // InstallSpeechWithResponse performs a POST /v1/tts/install (the `InstallSpeech` operationId) request.
@@ -8962,6 +9398,114 @@ func ParseUpdateToolsResponse(rsp *http.Response) (*UpdateToolsResponse, error) 
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ToolsStatus
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetUtilityResponse parses an HTTP response from a GetUtilityWithResponse call
+func ParseGetUtilityResponse(rsp *http.Response) (*GetUtilityResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetUtilityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UtilitySettings
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSetUtilityResponse parses an HTTP response from a SetUtilityWithResponse call
+func ParseSetUtilityResponse(rsp *http.Response) (*SetUtilityResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SetUtilityResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest UtilitySettings
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

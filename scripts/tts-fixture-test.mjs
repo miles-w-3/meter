@@ -10,7 +10,7 @@ import { setupSpeechAssets } from './tts-test-assets.mjs';
 
 const dir = mkdtempSync(join(tmpdir(), 'meter-tts-test-'));
 const worker = join(dir, 'meter-tts');
-writeFileSync(worker, `#!${process.execPath}\nrequire('node:fs').appendFileSync(require('node:path').join(require('node:path').dirname(process.argv[2]), 'starts'), 'start\\n');const frame=(k,b=Buffer.alloc(0))=>{let h=Buffer.alloc(5);h[0]=k.charCodeAt();h.writeUInt32BE(b.length,1);process.stdout.write(Buffer.concat([h,b]))};frame('R');let pending=Buffer.alloc(0);process.stdin.on('data',chunk=>{pending=Buffer.concat([pending,chunk]);while(pending.length>=5){let n=pending.readUInt32BE(1);if(pending.length<n+5)return;let text=pending.subarray(5,n+5).toString();pending=pending.subarray(n+5);if(text==='hold')continue;if(text==='burst'){for(let i=0;i<160;i++)frame('A',Buffer.alloc(8192,7));frame('F');continue}frame('A',Buffer.from([1,0,2,0]));frame('F')}});\n`);
+writeFileSync(worker, `#!${process.execPath}\nrequire('node:fs').appendFileSync(require('node:path').join(require('node:path').dirname(process.argv[2]), 'starts'), 'start\\n');const frame=(k,b=Buffer.alloc(0))=>{let h=Buffer.alloc(5);h[0]=k.charCodeAt();h.writeUInt32BE(b.length,1);process.stdout.write(Buffer.concat([h,b]))};frame('R');let pending=Buffer.alloc(0);process.stdin.on('data',chunk=>{pending=Buffer.concat([pending,chunk]);while(pending.length>=5){let n=pending.readUInt32BE(1);if(pending.length<n+5)return;let tag=pending[0];let text=pending.subarray(5,n+5).toString();pending=pending.subarray(n+5);if(text==='speed'){frame('A',Buffer.from([tag,0]));frame('F');continue}if(text==='hold')continue;if(text==='burst'){for(let i=0;i<160;i++)frame('A',Buffer.alloc(8192,7));frame('F');continue}frame('A',Buffer.from([1,0,2,0]));frame('F')}});\n`);
 chmodSync(worker, 0o755);
 const service = tts(dir, dir, 100, path => { try { return !!readFileSync(join(path, 'manifest.json')); } catch { return false; } });
 assert.equal(service.status, 'model_missing');
@@ -40,6 +40,11 @@ try {
   a.ws.send(JSON.stringify({text: 'First paragraph.'}));
   const audio = await a.next(); assert.equal(audio.type, 'audio'); assert.deepEqual([...audio.data], [1, 0, 2, 0]);
   assert.equal((await a.next()).type, 'finished');
+  for (const [speed, tag] of [[undefined, 'T'], [100, '0'], [110, '1'], [115, '2'], [120, '3'], [125, 'T'], [100, '0']]) {
+    a.ws.send(JSON.stringify({text: 'speed', speed}));
+    assert.deepEqual([...(await a.next()).data], [tag.charCodeAt(0), 0]);
+    assert.equal((await a.next()).type, 'finished');
+  }
   a.ws.send(JSON.stringify({text: 'burst'}));
   let bytes = 0;
   for (;;) { const event = await a.next(); if (event.type === 'finished') break; assert.equal(event.type, 'audio'); bytes += event.data.length; }

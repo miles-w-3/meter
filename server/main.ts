@@ -1,3 +1,5 @@
+import { UtilityTitles } from "./utility.ts";
+import { utilitySettings } from "../contracts/schemas.ts";
 import { claudeProviderId, claudeSessionsBusy } from "./claude-code/session-guard.ts";
 import { createCatalog } from "./catalog.ts";
 import { deliverBackground, discardBackground, enqueueBackground, recoverBackground } from "./background-queue.ts";
@@ -107,11 +109,18 @@ const speechDir = process.env.PI_SPEECH_DIR ||
   (existsSync(join(dirname(process.execPath), "meter-tts")) ? dirname(process.execPath) : data);
 // The deterministic fixture worker has no real model; never enable this in normal provider mode.
 const fixtureSpeech = provider === "fixture" && process.env.PI_TTS_TEST_FIXTURE === "1";
-const speech = tts(speechDir, data, undefined, fixtureSpeech ? path => existsSync(join(path, "manifest.json")) : undefined);
-const speechSettingPath = join(data, "speech-settings.json");
-let speechEnabled = false;
-try { speechEnabled = speechSetting.parse(JSON.parse(await readFile(speechSettingPath, "utf8"))).enabled; }
-catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error("Invalid speech settings; speech is disabled"); }
+// Import the previous speech settings file once; subsequent updates use app.sqlite.
+let speechSettingData = workspaces.speechSettings();
+if (!speechSettingData) {
+  try { speechSettingData = speechSetting.parse(JSON.parse(await readFile(join(data, "speech-settings.json"), "utf8"))); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.error("Invalid speech settings; using defaults"); }
+}
+let speechEnabled = speechSettingData?.enabled ?? false;
+let speechTableMode = speechSettingData?.tableMode ?? "adaptive";
+let speechReadWhileGenerating = speechSettingData?.readWhileGenerating ?? true;
+let speechSpeed = speechSettingData?.speed ?? 125;
+workspaces.saveSpeechSettings({ enabled: speechEnabled, tableMode: speechTableMode, readWhileGenerating: speechReadWhileGenerating, speed: speechSpeed });
+const speech = tts(speechDir, data, undefined, fixtureSpeech ? path => existsSync(join(path, "manifest.json")) : undefined, () => speechSpeed);
 declare const METER_GIT_REVISION: string;
 declare const METER_GIT_DIRTY: boolean;
 const revision = typeof METER_GIT_REVISION === "string" ? METER_GIT_REVISION : undefined;
@@ -172,7 +181,8 @@ async function conversationFor(value: string) {
   return conversation;
 }
 
-const { metadata, processConversationTitle, catalog } = createCatalog(harness, workspaces, provider, conversationFor);
+const titles = new UtilityTitles(workspaces, models);
+const { metadata, processConversationTitle, catalog } = createCatalog(harness, workspaces, provider, conversationFor, id => titles.pending(id));
 
 async function canonicalCwd(cwd: string) {
   if (!isAbsolute(cwd)) throw new Problem(400, "invalid_cwd", "Use an absolute execution-host directory");
@@ -331,16 +341,18 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   }
   if (stopping) throw new Problem(503, "server_stopping", "Backend is shutting down");
   if (url.pathname === "/v1/tts/status" && req.method === "GET") {
-    return reply(res, 200, { status: speech.status, downloading: !!speechInstall, enabled: speechEnabled });
+    return reply(res, 200, { status: speech.status, downloading: !!speechInstall, enabled: speechEnabled, tableMode: speechTableMode, readWhileGenerating: speechReadWhileGenerating, speed: speechSpeed });
   }
   if (url.pathname === "/v1/tts/settings" && req.method === "PUT") {
-    const setting = await parseBody(req, speechSetting, 1024);
-    const temp = speechSettingPath + "." + randomUUID();
-    try { await writeFile(temp, JSON.stringify(setting), { mode: 0o600, flag: "wx" }); await rename(temp, speechSettingPath); }
-    finally { await unlink(temp).catch(() => {}); }
+    const update = await parseBody(req, speechSetting, 1024);
+    const setting = { enabled: update.enabled ?? speechEnabled, tableMode: update.tableMode ?? speechTableMode, readWhileGenerating: update.readWhileGenerating ?? speechReadWhileGenerating, speed: update.speed ?? speechSpeed };
+    workspaces.saveSpeechSettings(setting);
     speechEnabled = setting.enabled;
+    speechTableMode = setting.tableMode;
+    speechReadWhileGenerating = setting.readWhileGenerating;
+    speechSpeed = setting.speed;
     if (!speechEnabled) speech.close();
-    return reply(res, 200, { status: speech.status, downloading: !!speechInstall, enabled: speechEnabled });
+    return reply(res, 200, { status: speech.status, downloading: !!speechInstall, enabled: speechEnabled, tableMode: speechTableMode, readWhileGenerating: speechReadWhileGenerating, speed: speechSpeed });
   }
   if (url.pathname === "/v1/tts/install" && req.method === "POST") {
     if (speechInstall) throw new Problem(409, "busy", "Speech model download already in progress");
@@ -348,7 +360,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     speechInstall = controller;
     try {
       await installSpeech(data, AbortSignal.any([controller.signal, AbortSignal.timeout(15 * 60_000)]));
-      return reply(res, 200, { status: speech.status, downloading: false, enabled: speechEnabled });
+      return reply(res, 200, { status: speech.status, downloading: false, enabled: speechEnabled, tableMode: speechTableMode, readWhileGenerating: speechReadWhileGenerating, speed: speechSpeed });
     } finally { if (speechInstall === controller) speechInstall = undefined; }
   }
   if (url.pathname === "/v1/server/stop" && req.method === "POST") {
@@ -392,6 +404,19 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       workspaces.updateToolSettings(await parseBody(req, toolSettingsChange));
       refreshTools();
       return reply(res, 200, webSearch.status());
+    }
+  }
+  if (url.pathname === "/v1/settings/utility") {
+    if (req.method === "GET") return reply(res, 200, titles.settings);
+    if (req.method === "PUT") {
+      const value = await parseBody(req, utilitySettings);
+      if (value.enabled && !value.model) throw new Problem(400, "invalid_model", "Choose a utility model first");
+      if (value.enabled && value.model) {
+        if (value.model.provider === claudeProviderId) throw new Problem(400, "invalid_model", "Claude Code requires a conversation session");
+        validateSelection({ model: value.model, thinkingLevel: value.thinkingLevel });
+      }
+      titles.configure(value);
+      return reply(res, 200, titles.settings);
     }
   }
   if (url.pathname === "/v1/settings/defaults") {
@@ -515,6 +540,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     const conversation = await harness.createConversation({
       ownership: { kind: "ownerless" }, agent: { cwd: await canonicalCwd(cwd), model: selection?.model ?? defaults.model ?? undefined, thinkingLevel: selection?.thinkingLevel ?? defaults.thinkingLevel ?? undefined, instructions },
     }, context);
+    titles.created(String(conversation.id));
     if (projectId) workspaces.associate(String(conversation.id), projectId);
     return reply(res, 201, await metadata(conversation));
   }
@@ -691,10 +717,18 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       const input = await parseBody(req, submitInput, 11_300_000);
       const submissionId = await withSessionGate(() => control(match[1], async () => {
         const agent = await conversation.agent(context);
-        return admit(conversation, input, async () => {
-          if (!agent.model) throw new Problem(409, "model_unconfigured", "Set a default model and create a new conversation");
-          if (!models.getModel(agent.model.provider, agent.model.modelId)) throw new Problem(409, "model_unavailable", "The conversation's model is not in the current catalog");
-        });
+        const finish = titles.reserve(match[1]);
+        let accepted = false;
+        try {
+          const receipt = await admit(conversation, input, async () => {
+            if (!agent.model) throw new Problem(409, "model_unconfigured", "Set a default model and create a new conversation");
+            if (!models.getModel(agent.model.provider, agent.model.modelId)) throw new Problem(409, "model_unavailable", "The conversation's model is not in the current catalog");
+          });
+          accepted = true;
+          return receipt;
+        } finally {
+          finish?.(accepted ? input.content : undefined);
+        }
       }));
       return reply(res, 202, { submissionId });
     }
@@ -848,6 +882,7 @@ async function attach(ws: WebSocket, id: string, deltas: boolean) {
 function shutdown() {
   if (stopping) return;
   stopping = true;
+  titles.cancel();
   clearInterval(heartbeat);
   for (const ws of sockets.clients) ws.terminate();
   voice.close();

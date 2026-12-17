@@ -4,7 +4,7 @@ import type { z } from "zod";
 import type * as wire from "../contracts/schemas.ts";
 import type { Workspaces } from "./workspaces.ts";
 
-export function createCatalog(harness: Harness, workspaces: Workspaces, provider: string, conversationFor: (id: string) => Promise<Conversation>) {
+export function createCatalog(harness: Harness, workspaces: Workspaces, provider: string, conversationFor: (id: string) => Promise<Conversation>, titlePending = (_id: string) => false) {
   const titles = new Map<string, string>();
   async function titleFor(conversation: Conversation, id: string, complete?: readonly EntryRecord[]) {
     if (titles.has(id)) return titles.get(id);
@@ -43,9 +43,10 @@ export function createCatalog(harness: Harness, workspaces: Workspaces, provider
     const tail = await conversation.entries({ order: "descending" }, 8, undefined, context);
     const lastActivity = tail.items.flatMap((entry) => [...(entry.model ?? [])].reverse())
       .find((message) => Number.isSafeInteger(message.timestamp) && message.timestamp >= 0)?.timestamp;
+    const fallback = workspaces.conversationTitle(id) ?? await titleFor(conversation, id, tail.next ? undefined : [...tail.items].reverse());
     return {
       id, cwd, lastActivity,
-      title: workspaces.conversationTitle(id) ?? await titleFor(conversation, id, tail.next ? undefined : [...tail.items].reverse()),
+      title: workspaces.conversationTitle(id) ?? fallback, titlePending: titlePending(id) || undefined,
       projectId: workspaces.projectFor(id, cwd),
       model: agent.model ? agent.model.provider + "/" + agent.model.modelId : "unconfigured",
       selection: { model: agent.model ?? null, thinkingLevel: agent.thinkingLevel },

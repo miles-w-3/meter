@@ -18,7 +18,7 @@ fn frame(out: &mut impl Write, kind: u8, data: &[u8]) -> io::Result<()> {
     out.flush()
 }
 
-fn read_text(input: &mut impl Read) -> Result<Option<String>> {
+fn read_text(input: &mut impl Read) -> Result<Option<(&'static str, String)>> {
     let mut kind = [0; 1];
     if input.read(&mut kind)? == 0 {
         return Ok(None);
@@ -26,7 +26,16 @@ fn read_text(input: &mut impl Read) -> Result<Option<String>> {
     let mut len = [0; 4];
     input.read_exact(&mut len)?;
     let len = u32::from_be_bytes(len) as usize;
-    if kind[0] != b'T' || len == 0 || len > MAX_TEXT {
+    // The tag travels with each text frame, including after idle restarts.
+    let delta = match kind[0] {
+        b'0' => "0.0",
+        b'1' => "-0.1",
+        b'2' => "-0.2",
+        b'3' => "-0.3",
+        b'T' => "-0.4",
+        _ => return Err("invalid request frame".into()),
+    };
+    if len == 0 || len > MAX_TEXT {
         return Err("invalid request frame".into());
     }
     let mut data = vec![0; len];
@@ -35,7 +44,7 @@ fn read_text(input: &mut impl Read) -> Result<Option<String>> {
     if text.trim().is_empty() {
         return Err("empty request".into());
     }
-    Ok(Some(text))
+    Ok(Some((delta, text)))
 }
 
 fn pcm16(samples: &[f32]) -> Result<Vec<u8>> {
@@ -81,7 +90,12 @@ fn run() -> Result<()> {
     let mut input = stdin.lock();
     let mut out = stdout.lock();
     frame(&mut out, b'R', &[])?;
-    while let Some(text) = read_text(&mut input)? {
+    let mut current_delta = "0.0";
+    while let Some((delta, text)) = read_text(&mut input)? {
+        if delta != current_delta {
+            synth.set_conditions([("duration_delta".into(), delta.into())].into())?;
+            current_delta = delta;
+        }
         let stream = synth.stream_with(&text, &opts)?;
         for chunk in stream {
             let chunk = chunk?;
@@ -114,7 +128,7 @@ mod tests {
         let mut bytes = Vec::new();
         frame(&mut bytes, b'T', b"hello").unwrap();
         let mut input = bytes.as_slice();
-        assert_eq!(read_text(&mut input).unwrap().as_deref(), Some("hello"));
+        assert_eq!(read_text(&mut input).unwrap(), Some(("-0.4", "hello".into())));
         assert!(read_text(&mut input).unwrap().is_none());
         for bad in [
             vec![b'X', 0, 0, 0, 1, b'a'],

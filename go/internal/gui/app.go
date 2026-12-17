@@ -145,6 +145,11 @@ type app struct {
 	dictationTextFocused              bool
 	speech                            *speechSession
 	speechEnabled                     bool
+	speechAfterCompletion             bool
+	speechTableMode                   int
+	speechExample                     string
+	speechPreview                     *speechPreviewSession
+	speechTablePending                bool
 	speechStatus                      client.SpeechStatus
 	speechDownloading                 bool
 	speechNotice                      string
@@ -178,9 +183,12 @@ type app struct {
 	toolsError                        string
 	modelsInventory                   protocol.ModelInventory
 	defaultModelPane                  pane
+	utilityModelPane                  pane
+	utilitySettings                   protocol.UtilitySettings
 	modelDefaults                     protocol.Settings
 	modelsFilter                      string
 	modelsLoading                     bool
+	configuredModelsOnly              bool
 	modelsLoaded                      bool
 	modelsError                       string
 	claudeStatusLoading               bool
@@ -198,8 +206,9 @@ type terminalSession interface {
 	Close() error
 }
 
-type geometry struct {
-	Width, Height int
+type windowSettings struct {
+	ConfiguredModelsOnly bool `json:"configuredModelsOnly,omitempty"`
+	Width, Height        int
 }
 
 func Run(parent context.Context, api *client.Client, info protocol.ServerInfo, data, name, cwd string, backend BackendControls) error {
@@ -221,13 +230,8 @@ func Run(parent context.Context, api *client.Client, info protocol.ServerInfo, d
 		a.backendOpen = true
 	}
 	path := filepath.Join(data, "desktop-window.json")
-	size := geometry{Width: 1190, Height: 780}
-	if stored, err := os.ReadFile(path); err == nil {
-		var saved geometry
-		if json.Unmarshal(stored, &saved) == nil && saved.Width >= 850 && saved.Height >= 550 && saved.Width <= 5000 && saved.Height <= 5000 {
-			size = saved
-		}
-	}
+	size := loadWindowSettings(path)
+	a.configuredModelsOnly = size.ConfiguredModelsOnly
 	mygo.App.SetName("meter")
 	mygo.App.WhenReady(func() {
 		a.window = mygo.NewWindow(mygo.WindowOptions{
@@ -253,7 +257,7 @@ func Run(parent context.Context, api *client.Client, info protocol.ServerInfo, d
 		a.window.OnClose(func(*mygo.CloseEvent) {
 			bounds := a.window.Bounds()
 			if bounds.Width >= 850 && bounds.Height >= 550 {
-				saveGeometry(path, geometry{Width: bounds.Width, Height: bounds.Height})
+				saveWindowSettings(path, windowSettings{Width: bounds.Width, Height: bounds.Height, ConfiguredModelsOnly: a.configuredModelsOnly})
 			}
 		})
 		a.window.OnBlur(a.cancelDictation)
@@ -267,7 +271,18 @@ func Run(parent context.Context, api *client.Client, info protocol.ServerInfo, d
 	return err
 }
 
-func saveGeometry(path string, value geometry) {
+func loadWindowSettings(path string) windowSettings {
+	var saved windowSettings
+	if stored, err := os.ReadFile(path); err == nil && json.Unmarshal(stored, &saved) != nil {
+		saved = windowSettings{}
+	}
+	if saved.Width < 850 || saved.Height < 550 || saved.Width > 5000 || saved.Height > 5000 {
+		saved.Width, saved.Height = 1190, 780
+	}
+	return saved
+}
+
+func saveWindowSettings(path string, value windowSettings) {
 	file, err := os.CreateTemp(filepath.Dir(path), ".window-*")
 	if err != nil {
 		return

@@ -52,9 +52,7 @@ func Paragraphs(text string) []string {
 	return out
 }
 
-// Pocket TTS is a one-shot model with a finite output length. Feeding it
-// entire long paragraphs can truncate or degrade the generated speech. Prefer
-// sentence boundaries, falling back to word boundaries for long sentences.
+// Keep synthesis requests bounded, preferring sentence and then word boundaries.
 func chunks(text string) []string {
 	const limit = 200 // UTF-8 bytes, comfortably below the worker's text limit
 	var result []string

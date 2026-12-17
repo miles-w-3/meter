@@ -56,6 +56,10 @@ const spec = {
       get: { operationId: "GetTools", responses: { "200": response("Tool settings and status", "ToolsStatus"), ...failures } },
       patch: operation("UpdateTools", "ToolSettingsChange", "200", "ToolsStatus"),
     },
+    "/v1/settings/utility": {
+      get: { operationId: "GetUtility", responses: { "200": response("Utility model settings", "UtilitySettings"), ...failures } },
+      put: operation("SetUtility", "UtilitySettings", "200", "UtilitySettings"),
+    },
     "/v1/settings/defaults": {
       get: { operationId: "GetDefaults", responses: { "200": response("Default model settings", "Settings"), ...failures } },
       put: operation("SetDefaults", "DefaultSettings", "200", "Settings"),

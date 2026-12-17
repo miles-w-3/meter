@@ -19,8 +19,12 @@ func (a *app) refreshModels() {
 	go func() {
 		inventory, err := a.api.Models(a.ctx)
 		var defaults protocol.Settings
+		var utility protocol.UtilitySettings
 		if err == nil {
 			defaults, err = a.api.Defaults(a.ctx)
+		}
+		if err == nil {
+			utility, err = a.api.Utility(a.ctx)
 		}
 		a.update(func() {
 			a.modelsLoading = false
@@ -29,6 +33,7 @@ func (a *app) refreshModels() {
 				return
 			}
 			a.modelsInventory, a.modelDefaults = inventory, defaults
+			a.utilitySettings = utility
 			a.modelsLoaded = true
 		})
 	}()
@@ -124,6 +129,18 @@ func (a *app) modelsPanel(c *ui.Context) {
 		settingRow(c, "default-model", "Default model", "Used for new conversations. Change it for any conversation from its pane.", func() {
 			a.modelChip(c, protocol.LayoutNode{}, &a.defaultModelPane, false)
 		})
+		settingRow(c, "utility-model", "Utility model", "Choose a separate model and thinking level for background tasks.", func() {
+			a.modelChip(c, protocol.LayoutNode{}, &a.utilityModelPane, false)
+		})
+		u := a.utilitySettings
+		if enabled, changed := settingSwitch(c, "utility-titles", "Automatically title conversations", "Send up to 4,000 characters of the first message in new conversations to the utility provider. No images or tools.", u.Enabled, a.utilityModelPane.modelPicker.pending || u.Model == nil); changed {
+			u.Enabled = enabled
+			a.saveUtility(u, false)
+		}
+		if on, changed := settingSwitch(c, "configured-models-only", "Hide unconfigured providers",
+			"Applies to model dropdowns only.", a.configuredModelsOnly, false); changed {
+			a.configuredModelsOnly = on
+		}
 		sectionHeading(c, "Providers")
 		text(c, "Sign-ins from Pi are picked up automatically.", 12, muted)
 		if len(a.modelsInventory.Providers) > 8 {
@@ -278,4 +295,23 @@ func minutesLabel(minutes int) string {
 	default:
 		return fmt.Sprintf("%d min", minutes)
 	}
+}
+
+func (a *app) saveUtility(value protocol.UtilitySettings, close bool) {
+	picker := &a.utilityModelPane.modelPicker
+	picker.pending, picker.error = true, ""
+	a.modelsError = ""
+	go func() {
+		updated, err := a.api.SetUtility(a.ctx, value)
+		a.update(func() {
+			picker.pending = false
+			if err != nil {
+				a.modelsError = err.Error()
+				picker.error = err.Error()
+				return
+			}
+			a.utilitySettings = updated
+			picker.open = picker.open && !close
+		})
+	}()
 }

@@ -52,6 +52,12 @@ func TestRecentPaneTitleAndCanonicalSearch(t *testing.T) {
 		t.Fatal("should not persist a fallback title")
 	}
 	a.catalog.Conversations[0].Title = &canonical
+	pending := true
+	a.catalog.Conversations[0].TitlePending = &pending
+	if a.seedPaneTitles(&a.layout) {
+		t.Fatal("should not freeze a provisional title")
+	}
+	a.catalog.Conversations[0].TitlePending = nil
 	if !a.seedPaneTitles(&a.layout) {
 		t.Fatal("should copy the first known conversation title to the pane")
 	}

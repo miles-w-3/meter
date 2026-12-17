@@ -74,4 +74,27 @@ func (p *Player) Write(ctx context.Context, data []byte) error {
 	}
 	return nil
 }
+
+// Drain waits for buffered PCM to reach the device before closing playback.
+func (p *Player) Drain(ctx context.Context) error {
+	for {
+		p.mu.Lock()
+		empty := len(p.data) == 0
+		p.mu.Unlock()
+		if empty {
+			// The callback may have handed the final frame to the device already.
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(40 * time.Millisecond):
+				return nil
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+}
 func (p *Player) Close() { p.device.Uninit(); _ = p.audio.Uninit(); p.audio.Free() }

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import type { z } from "zod";
-import { defaultSettings, layout, projectRecord, providerSessions, toolSettings, toolSettingsChange } from "../contracts/schemas.ts";
+import { defaultSettings, layout, projectRecord, providerSessions, speechSetting, toolSettings, toolSettingsChange } from "../contracts/schemas.ts";
 
 type Layout = z.infer<typeof layout>;
 
@@ -66,6 +66,9 @@ export class Workspaces {
       CREATE TABLE IF NOT EXISTS settings (
         id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS speech_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS tool_settings (
         id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL
       ) STRICT;
@@ -77,6 +80,12 @@ export class Workspaces {
       ) STRICT;
       CREATE TABLE IF NOT EXISTS projects (
         id TEXT PRIMARY KEY, cwd TEXT NOT NULL UNIQUE, name TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS utility_settings (
+        id INTEGER PRIMARY KEY CHECK (id = 1), body TEXT NOT NULL
+      ) STRICT;
+      CREATE TABLE IF NOT EXISTS untitled_conversations (
+        conversation_id TEXT PRIMARY KEY
       ) STRICT;
       CREATE TABLE IF NOT EXISTS conversation_titles (
         conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL
@@ -97,6 +106,15 @@ export class Workspaces {
 
   saveDefaults(value: z.infer<typeof defaultSettings>) {
     this.db.prepare("INSERT INTO settings VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body").run(JSON.stringify(value));
+  }
+
+  speechSettings() {
+    const row = this.db.prepare("SELECT body FROM speech_settings WHERE id=1").get();
+    return row ? speechSetting.parse(JSON.parse(String(row.body))) : undefined;
+  }
+
+  saveSpeechSettings(value: z.infer<typeof speechSetting>) {
+    this.db.prepare("INSERT INTO speech_settings VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body").run(JSON.stringify(value));
   }
 
   toolSettings() {

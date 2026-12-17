@@ -114,8 +114,27 @@ try {
   const submission = await request(`/v1/conversations/${empty.value.id}/messages`, "POST", { requestId: "no-model", mode: "prompt", content: "hello" });
   assert.equal(submission.value.code, "model_unconfigured");
   await stop();
+  await start({ PI_PROVIDER: "fixture" });
+  const utilityPath = "/v1/settings/utility";
+  const defaults = (await request("/v1/settings/defaults")).value;
+  assert.equal((await request(utilityPath)).value.enabled, false);
+  assert.equal((await request(utilityPath, "PUT", { enabled: true, model: null, thinkingLevel: "off" })).status, 400);
+  const fixture = (await request("/v1/models")).value.models.find(m => m.modelId === "faux-1");
+  const utility = { enabled: true, model: { provider: fixture.provider, modelId: fixture.modelId }, thinkingLevel: fixture.thinkingLevels[0] };
+  assert.deepEqual((await request(utilityPath, "PUT", utility)).value, utility);
+  assert.deepEqual((await request("/v1/settings/defaults")).value, defaults);
+  const fresh = await request("/v1/conversations", "POST", { cwd: dir, selection: { model: utility.model, thinkingLevel: utility.thinkingLevel } });
+  const path = "/v1/conversations/" + fresh.value.id;
+  assert.equal((await request(path + "/messages", "POST", { requestId: "test-title", mode: "prompt", content: "Name a session" })).status, 202);
+  for (let i = 0; i < 100 && (await request(path)).value.titlePending; i++) await sleep(50);
+  assert.equal((await request(path)).value.title, "Fixture completed after running the coding tools");
+  await stop();
+  await start({ PI_PROVIDER: "fixture" });
+  assert.deepEqual((await request(utilityPath)).value, utility);
+  assert.equal((await request(path)).value.title, "Fixture completed after running the coding tools");
+  await stop();
   console.log("Model inventory, credential-free startup, and durable defaults passed");
 } finally {
-  if (child) { child.kill("SIGKILL"); await once(child, "exit").catch(() => {}); }
+  if (child && child.exitCode === null) { child.kill("SIGKILL"); await once(child, "exit").catch(() => {}); }
   await rm(dir, { recursive: true, force: true });
 }

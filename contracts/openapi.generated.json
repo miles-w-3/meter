@@ -593,6 +593,128 @@
         }
       }
     },
+    "/v1/settings/utility": {
+      "get": {
+        "operationId": "GetUtility",
+        "responses": {
+          "200": {
+            "description": "Utility model settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UtilitySettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "SetUtility",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UtilitySettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UtilitySettings"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Conflict",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/settings/defaults": {
       "get": {
         "operationId": "GetDefaults",
@@ -2668,11 +2790,30 @@
         "properties": {
           "enabled": {
             "type": "boolean"
+          },
+          "tableMode": {
+            "type": "string",
+            "enum": [
+              "adaptive",
+              "read",
+              "announce",
+              "skip"
+            ]
+          },
+          "readWhileGenerating": {
+            "type": "boolean"
+          },
+          "speed": {
+            "type": "number",
+            "enum": [
+              100,
+              110,
+              115,
+              120,
+              125
+            ]
           }
         },
-        "required": [
-          "enabled"
-        ],
         "additionalProperties": false
       },
       "SpeechStatus": {
@@ -2691,12 +2832,37 @@
           },
           "enabled": {
             "type": "boolean"
+          },
+          "tableMode": {
+            "type": "string",
+            "enum": [
+              "adaptive",
+              "read",
+              "announce",
+              "skip"
+            ]
+          },
+          "readWhileGenerating": {
+            "type": "boolean"
+          },
+          "speed": {
+            "type": "number",
+            "enum": [
+              100,
+              110,
+              115,
+              120,
+              125
+            ]
           }
         },
         "required": [
           "status",
           "downloading",
-          "enabled"
+          "enabled",
+          "tableMode",
+          "readWhileGenerating",
+          "speed"
         ],
         "additionalProperties": false
       },
@@ -2717,6 +2883,33 @@
         "required": [
           "provider",
           "modelId"
+        ],
+        "additionalProperties": false
+      },
+      "UtilitySettings": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thinkingLevel": {
+            "$ref": "#/components/schemas/ThinkingLevel"
+          }
+        },
+        "required": [
+          "enabled",
+          "model",
+          "thinkingLevel"
         ],
         "additionalProperties": false
       },
@@ -3340,6 +3533,9 @@
           },
           "title": {
             "type": "string"
+          },
+          "titlePending": {
+            "type": "boolean"
           },
           "lastActivity": {
             "type": "integer",

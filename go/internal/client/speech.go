@@ -25,7 +25,40 @@ func (c *Client) SpeechStatus(ctx context.Context) (SpeechStatus, error) {
 }
 
 func (c *Client) SetSpeechEnabled(ctx context.Context, enabled bool) (SpeechStatus, error) {
-	res, err := c.api.SetSpeechSettingsWithResponse(ctx, protocol.SpeechSetting{Enabled: enabled})
+	res, err := c.api.SetSpeechSettingsWithResponse(ctx, protocol.SpeechSetting{Enabled: &enabled})
+	if err != nil {
+		return SpeechStatus{}, err
+	}
+	if body := res.GetJSON200(); body != nil {
+		return *body, nil
+	}
+	return SpeechStatus{}, responseError(res.StatusCode(), res.GetBody())
+}
+
+func (c *Client) SetSpeechTableMode(ctx context.Context, mode protocol.SpeechSettingTableMode) (SpeechStatus, error) {
+	res, err := c.api.SetSpeechSettingsWithResponse(ctx, protocol.SpeechSetting{TableMode: &mode})
+	if err != nil {
+		return SpeechStatus{}, err
+	}
+	if body := res.GetJSON200(); body != nil {
+		return *body, nil
+	}
+	return SpeechStatus{}, responseError(res.StatusCode(), res.GetBody())
+}
+
+func (c *Client) SetSpeechStreaming(ctx context.Context, enabled bool) (SpeechStatus, error) {
+	res, err := c.api.SetSpeechSettingsWithResponse(ctx, protocol.SpeechSetting{ReadWhileGenerating: &enabled})
+	if err != nil {
+		return SpeechStatus{}, err
+	}
+	if body := res.GetJSON200(); body != nil {
+		return *body, nil
+	}
+	return SpeechStatus{}, responseError(res.StatusCode(), res.GetBody())
+}
+
+func (c *Client) SetSpeechSpeed(ctx context.Context, speed protocol.SpeechSettingSpeed) (SpeechStatus, error) {
+	res, err := c.api.SetSpeechSettingsWithResponse(ctx, protocol.SpeechSetting{Speed: &speed})
 	if err != nil {
 		return SpeechStatus{}, err
 	}

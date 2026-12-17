@@ -67,7 +67,7 @@ func queuedMessages(c *ui.Context, a *app, p *pane, conversation string) {
 	ui.Column(c).FillWidth().Gap(4).Children(func() {
 		if count > 1 {
 			ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(6).Children(func() {
-				toggle := ui.ButtonBase(c).Label("Toggle background results").Grow(1).MinHeight(26).AlignItems(ui.Center).Gap(6)
+				toggle := ui.ButtonBase(c).Label("Toggle background results").Grow(1).MinHeight(26).Justify(ui.Start).AlignItems(ui.Center).Gap(6)
 				toggle.Children(func() {
 					ui.Icon(c, disclosureIcon(p.queueExpanded["background"])).Size(14, 14).TextColor(muted)
 					text(c, "Background results · "+plural(count, "job", "jobs"), 12, ink)

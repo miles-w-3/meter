@@ -2,6 +2,7 @@ package gui
 
 import (
 	"strings"
+	"time"
 
 	"pi-workspace.local/workspace/internal/protocol"
 )
@@ -51,7 +52,7 @@ func (a *app) refreshCatalog() {
 func (a *app) fetchTitle(p *pane) {
 	id, ctx := p.conversation, p.session
 	info, ok := a.metadata(id)
-	if !ok || info.Title != nil || p.titlePending {
+	if !ok || hasFinalTitle(info) || p.titlePending {
 		return
 	}
 	for _, entry := range p.state.Current.Entries {
@@ -60,20 +61,34 @@ func (a *app) fetchTitle(p *pane) {
 		}
 		p.titlePending = true
 		go func() {
-			updated, err := a.api.Conversation(ctx, id)
-			a.update(func() {
-				if ctx.Err() != nil {
+			for delay := 250 * time.Millisecond; ; delay = min(delay*2, 2*time.Second) {
+				updated, err := a.api.Conversation(ctx, id)
+				pending := err == nil && updated.TitlePending != nil && *updated.TitlePending
+				a.update(func() {
+					if ctx.Err() != nil {
+						return
+					}
+					p.titlePending = pending
+					if err != nil || updated.Title == nil {
+						return
+					}
+					if i, ok := a.conversationPosition(id); ok && !hasFinalTitle(a.catalog.Conversations[i]) {
+						a.catalog.Conversations[i].Title = updated.Title
+						a.catalog.Conversations[i].TitlePending = updated.TitlePending
+						if !pending {
+							a.saveNewPaneTitles()
+						}
+					}
+				})
+				if !pending {
 					return
 				}
-				p.titlePending = false
-				if err != nil || updated.Title == nil {
+				select {
+				case <-ctx.Done():
 					return
+				case <-time.After(delay):
 				}
-				if i, ok := a.conversationPosition(id); ok && a.catalog.Conversations[i].Title == nil {
-					a.catalog.Conversations[i].Title = updated.Title
-					a.saveNewPaneTitles()
-				}
-			})
+			}
 		}()
 		return
 	}
@@ -90,7 +105,7 @@ func (a *app) seedPaneTitles(layout *protocol.Layout) bool {
 				continue
 			}
 			conversation, _ := a.metadata(*node.ConversationId)
-			if conversation.Title == nil {
+			if !hasFinalTitle(conversation) {
 				continue
 			}
 			name := strings.TrimSpace(clean(*conversation.Title))
@@ -123,4 +138,8 @@ func (a *app) saveNewPaneTitles() {
 	if a.seedPaneTitles(&next) {
 		a.saveLayout(next, nil)
 	}
+}
+
+func hasFinalTitle(c protocol.Conversation) bool {
+	return c.Title != nil && (c.TitlePending == nil || !*c.TitlePending)
 }

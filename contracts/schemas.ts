@@ -24,12 +24,15 @@ export const serverInfo = z.object({
   dictation: z.enum(["ready", "model_missing", "worker_missing"]).optional(),
   storage: storageInfo.optional(),
 }).meta({ id: "ServerInfo" });
-export const speechSetting = z.strictObject({ enabled: z.boolean() }).meta({ id: "SpeechSetting" });
+export const speechTableMode = z.enum(["adaptive", "read", "announce", "skip"]);
+export const speechSpeed = z.literal([100, 110, 115, 120, 125]);
+export const speechSetting = z.strictObject({ enabled: z.boolean().optional(), tableMode: speechTableMode.optional(), readWhileGenerating: z.boolean().optional(), speed: speechSpeed.optional() }).meta({ id: "SpeechSetting" });
 export const speechStatus = z.object({
   status: z.enum(["ready", "model_missing", "worker_missing"]),
-  downloading: z.boolean(), enabled: z.boolean(),
+  downloading: z.boolean(), enabled: z.boolean(), tableMode: speechTableMode, readWhileGenerating: z.boolean(), speed: speechSpeed,
 }).meta({ id: "SpeechStatus" });
 export const modelRef = z.strictObject({ provider: opaque, modelId: opaque }).meta({ id: "ModelRef" });
+export const utilitySettings = z.strictObject({ enabled: z.boolean(), model: modelRef.nullable(), thinkingLevel }).meta({ id: "UtilitySettings" });
 export const defaultSettings = z.strictObject({ model: modelRef.nullable(), thinkingLevel: thinkingLevel.nullable() }).meta({ id: "DefaultSettings" });
 export const settings = z.strictObject({
   model: modelRef.nullable(), thinkingLevel: thinkingLevel.nullable(),
@@ -119,7 +122,7 @@ export const selection = z.strictObject({ model: modelRef.nullable(), thinkingLe
 export const selectionInput = z.strictObject({ model: modelRef, thinkingLevel }).meta({ id: "SelectionInput" });
 export const selectionChange = z.strictObject({ model: modelRef, thinkingLevel, expected: selection }).meta({ id: "SelectionChange" });
 export const createInput = z.strictObject({ cwd, projectId: z.uuid().optional(), selection: selectionInput.optional() }).meta({ id: "CreateInput" });
-export const conversation = z.object({ id: opaque, cwd: z.string(), model: z.string(), selection: selection.optional(), title: z.string().optional(), lastActivity: z.number().int().nonnegative().optional(), projectId: z.uuid().optional() }).meta({ id: "Conversation" });
+export const conversation = z.object({ id: opaque, cwd: z.string(), model: z.string(), selection: selection.optional(), title: z.string().optional(), titlePending: z.boolean().optional(), lastActivity: z.number().int().nonnegative().optional(), projectId: z.uuid().optional() }).meta({ id: "Conversation" });
 export const imageAttachment = z.strictObject({
   data: z.string().min(4).max(2_796_204).regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
   mimeType: z.literal("image/png"),

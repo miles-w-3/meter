@@ -5,14 +5,16 @@ import type { Readable, Writable } from "node:stream";
 import { WebSocket, type RawData } from "ws";
 import { speechModelDirectory, speechModelReady } from "./tts-install.ts";
 
+// Frame tags select native Phonon conditions. T is the default for unversioned clients.
+const speedTags = new Map<number, string>([[100, "0"], [110, "1"], [115, "2"], [120, "3"], [125, "T"]]);
 type Worker = ChildProcessByStdio<Writable, Readable, null>;
-type Session = { socket: WebSocket; ready: boolean; busy: boolean; audioBytes: number; pending?: Buffer; timeout?: NodeJS.Timeout };
+type Session = { socket: WebSocket; ready: boolean; busy: boolean; audioBytes: number; pending?: Buffer; speedTag?: string; timeout?: NodeJS.Timeout };
 const maxText = 16_384;
 const maxFrame = 64 * 1024;
 const maxAudio = 24_000 * 2 * 60 * 15;
 
 /** Private framed worker: R=ready, T=text, A=PCM s16le mono at 24 kHz, F=finished. */
-export function tts(directory: string, data: string, idleMs = 60_000, modelReady = speechModelReady) {
+export function tts(directory: string, data: string, idleMs = 60_000, modelReady = speechModelReady, defaultSpeed: () => number = () => 125) {
   const executable = join(directory, "meter-tts");
   const paths = [data, directory];
   function accessible(path: string, mode: number) {
@@ -51,8 +53,8 @@ export function tts(directory: string, data: string, idleMs = 60_000, modelReady
     clearTimeout(idle);
     idle = setTimeout(() => { if (current === session && !session.busy) stopWorker(); }, idleMs).unref();
   }
-  function sendText(payload: Buffer) {
-    const header = Buffer.alloc(5); header[0] = 84; header.writeUInt32BE(payload.length, 1);
+  function sendText(payload: Buffer, session: Session) {
+    const header = Buffer.alloc(5); header[0] = (session.speedTag ?? "T").charCodeAt(0); header.writeUInt32BE(payload.length, 1);
     child?.stdin.write(Buffer.concat([header, payload]));
   }
   function armProgress(s: Session) {
@@ -85,7 +87,7 @@ export function tts(directory: string, data: string, idleMs = 60_000, modelReady
         if (kind === "R" && !ready && size === 0) {
           ready = true; clearTimeout(s.timeout);
           if (s.pending) {
-            const payload = s.pending; s.pending = undefined; sendText(payload);
+            const payload = s.pending; s.pending = undefined; sendText(payload, s);
             armProgress(s);
           } else {
             s.ready = true;
@@ -143,12 +145,17 @@ export function tts(directory: string, data: string, idleMs = 60_000, modelReady
       if (current !== session) return;
       if (binary || !Buffer.isBuffer(raw) || !session.ready || session.busy || raw.length > maxText) return fail(session, "Unexpected speech request");
       let text: unknown;
-      try { const request = JSON.parse(raw.toString()); text = request.text; } catch { return fail(session, "Invalid speech request"); }
+      try {
+        const request = JSON.parse(raw.toString());
+        text = request.text;
+        session.speedTag = speedTags.get(request.speed === undefined ? defaultSpeed() : request.speed);
+        if (session.speedTag === undefined) return fail(session, "Invalid speech speed");
+      } catch { return fail(session, "Invalid speech request"); }
       if (typeof text !== "string" || !text.trim() || Buffer.byteLength(text) > maxText) return fail(session, "Invalid speech text");
       session.busy = true; session.audioBytes = 0; clearTimeout(idle);
       const payload = Buffer.from(text);
       if (!child || !ready) { session.pending = payload; start(model, session); }
-      else { armProgress(session); sendText(payload); }
+      else { armProgress(session); sendText(payload, session); }
     });
     if (child && ready) {
       session.ready = true;

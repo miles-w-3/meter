@@ -19,6 +19,9 @@ type modelPickerState struct {
 }
 
 func (a *app) paneSelection(p *pane) protocol.Selection {
+	if p == &a.utilityModelPane {
+		return protocol.Selection{Model: a.utilitySettings.Model, ThinkingLevel: a.utilitySettings.ThinkingLevel}
+	}
 	if p.conversation != "" && p.state.Current.Selection != nil {
 		return *p.state.Current.Selection
 	}
@@ -101,14 +104,28 @@ func (a *app) modelChip(c *ui.Context, node protocol.LayoutNode, p *pane, locked
 }
 
 func (a *app) matchingModels(query string) []protocol.ModelInfo {
+	return a.matchingModelsFor(query, false)
+}
+
+func (a *app) matchingModelsFor(query string, utility bool) []protocol.ModelInfo {
 	query = strings.ToLower(strings.TrimSpace(query))
+	configured := make(map[string]bool, len(a.modelsInventory.Providers))
+	for _, provider := range a.modelsInventory.Providers {
+		configured[provider.Id] = provider.Status == protocol.ProviderInfoStatusConfigured
+	}
 	items := make([]protocol.ModelInfo, 0)
 	for _, model := range a.modelsInventory.Models {
+		if utility && model.Provider == claudeProviderID {
+			continue
+		}
+		if a.configuredModelsOnly && !configured[model.Provider] {
+			continue
+		}
 		if query == "" || strings.Contains(strings.ToLower(model.Name+" "+model.ModelId+" "+model.Provider), query) {
 			items = append(items, model)
 		}
 	}
-	// Recently used and configured providers come first, without hiding other models.
+	// Rank recent models first, then other configured models.
 	slices.SortStableFunc(items, func(x, y protocol.ModelInfo) int {
 		rank := func(m protocol.ModelInfo) int {
 			for i, r := range a.recentModels {
@@ -116,7 +133,7 @@ func (a *app) matchingModels(query string) []protocol.ModelInfo {
 					return i
 				}
 			}
-			if a.providerStatusFor(m.Provider) == "configured" {
+			if configured[m.Provider] {
 				return 100
 			}
 			return 200
@@ -147,7 +164,7 @@ func (a *app) modelPickerPanel(c *ui.Context, node protocol.LayoutNode, p *pane)
 	if picker.query != picker.lastQuery {
 		picker.index, picker.scroll.Y, picker.lastQuery = 0, 0, picker.query
 	}
-	items := a.matchingModels(picker.query)
+	items := a.matchingModelsFor(picker.query, p == &a.utilityModelPane)
 	if picker.index >= len(items) {
 		picker.index = 0
 	}
@@ -213,7 +230,11 @@ func (a *app) modelPickerPanel(c *ui.Context, node protocol.LayoutNode, p *pane)
 					}
 				}
 				if a.modelsLoaded && len(items) == 0 {
-					text(c, "No matching models", 12, muted)
+					if a.configuredModelsOnly && strings.TrimSpace(picker.query) == "" {
+						text(c, "No configured models. Check Settings → Models.", 12, muted)
+					} else {
+						text(c, "No matching models", 12, muted)
+					}
 				}
 			})
 		})
@@ -267,6 +288,13 @@ func (a *app) modelPickerPanel(c *ui.Context, node protocol.LayoutNode, p *pane)
 func (a *app) applyModelSelection(node protocol.LayoutNode, p *pane, close bool) {
 	picker := &p.modelPicker
 	selected := picker.draft
+	if p == &a.utilityModelPane {
+		value := a.utilitySettings
+		value.Model = &selected.Model
+		value.ThinkingLevel = selected.ThinkingLevel
+		a.saveUtility(value, close)
+		return
+	}
 	if p == &a.defaultModelPane {
 		picker.pending, picker.error = true, ""
 		level := protocol.ThinkingLevel(selected.ThinkingLevel)

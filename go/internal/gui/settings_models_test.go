@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -101,5 +102,65 @@ func TestClaudeSettingsMenuRequiresEnabledProvider(t *testing.T) {
 	driver.Frame()
 	if driver.HasText("Claude Code") {
 		t.Fatalf("disabled provider remains in settings: %v", driver.Texts())
+	}
+}
+
+func TestHideUnconfiguredProviders(t *testing.T) {
+	a := &app{modelsLoaded: true, modelsInventory: protocol.ModelInventory{
+		Providers: []protocol.ProviderInfo{
+			{Id: "ready", Name: "Ready", Status: "configured"},
+			{Id: "other", Name: "Other", Status: "unconfigured"},
+			{Id: "pending", Name: "Pending", Status: "unknown"},
+		},
+		Models: []protocol.ModelInfo{
+			{Provider: "ready", ModelId: "one", Name: "One"},
+			{Provider: "other", ModelId: "two", Name: "Two"},
+			{Provider: "pending", ModelId: "three", Name: "Three"},
+		},
+	}}
+	recent := protocol.ModelRef{Provider: "other", ModelId: "two"}
+	a.rememberModel(recent)
+	driver := ui.NewTester(func(c *ui.Context) { c.SetTheme(theme); a.modelsPanel(c) }, 640, 600)
+	driver.Frame()
+	toggle := func() {
+		t.Helper()
+		control, ok := driver.AccessByRole(ui.RoleSwitch, "Hide unconfigured providers")
+		if !ok {
+			t.Fatal("missing provider filter")
+		}
+		b := control.Bounds
+		driver.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+		driver.Frame()
+	}
+	if got := a.matchingModels(""); len(got) != 3 || got[0].Provider != "other" {
+		t.Fatal("default should preserve recents")
+	}
+	toggle()
+	if got := a.matchingModels(""); len(got) != 1 || got[0].Provider != "ready" {
+		t.Fatalf("filtered models: %+v", got)
+	}
+	if len(a.matchingModels("two")) != 0 || a.modelInfo(recent) == nil || !driver.HasText("Other") {
+		t.Fatal("filter should affect picker search only")
+	}
+	a.modelsInventory.Providers[1].Status = "configured"
+	if len(a.matchingModels("two")) != 1 {
+		t.Fatal("new sign-in missing")
+	}
+	toggle()
+	if len(a.matchingModels("")) != 3 {
+		t.Fatal("toggle did not restore all models")
+	}
+}
+
+func TestWindowSettingsProviderFilter(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "desktop-window.json")
+	settings := loadWindowSettings(path)
+	if settings.ConfiguredModelsOnly {
+		t.Fatal("picker should show every provider by default")
+	}
+	settings.ConfiguredModelsOnly = true
+	saveWindowSettings(path, settings)
+	if got := loadWindowSettings(path); got != settings {
+		t.Fatalf("reloaded settings: %+v", got)
 	}
 }

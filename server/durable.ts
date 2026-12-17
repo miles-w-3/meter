@@ -1,3 +1,5 @@
+import { codeMode } from "./code-mode.ts";
+import type { Extension, ConversationInit } from "@earendil-works/pi-durable";
 import { results as backgroundResults } from "./background-queue.ts";
 import { mermaidCatalogTool } from "./tools/mermaid-catalog.ts";
 import { codeSearchTools } from "./tools/code-search.ts";
@@ -69,8 +71,8 @@ function fixtureProvider() {
     if (prompt === "fixture:web-search" && !results.length) {
       return tool("web_search", { query: "Meter search fixture", limit: 2 });
     }
-    const historyCall = /^fixture:(history_search|history_read) (.+)$/.exec(prompt);
-    if (historyCall && !results.length) return tool(historyCall[1], JSON.parse(historyCall[2]));
+    const fixtureCall = /^fixture:(history_search|history_read|codemode|sessions_list|session_\w+|conduit_\w+) (.+)$/.exec(prompt);
+    if (fixtureCall && !results.length) return tool(fixtureCall[1], JSON.parse(fixtureCall[2]));
     if (prompt === "fixture:tool-clock") {
       if (!results.length) return tool("bash", { command: "sleep 3" });
       return answer();
@@ -136,7 +138,7 @@ class LiveProbeEnv extends NodeExecutionEnv {
 
 export type Provider = string;
 
-export async function openHarness(db: string, provider: Provider, webSearch?: WebSearch, options?: { claudeEnabled?: boolean; claudeSessions?: ProviderSessions; computedDiffs?: () => boolean; webFetchEnabled?: () => boolean; backgroundJobs?: BackgroundJobs; history?: HistoryOptions }) {
+export async function openHarness(db: string, provider: Provider, webSearch?: WebSearch, options?: { supervisor?: Extension; claudeEnabled?: boolean; claudeSessions?: ProviderSessions; computedDiffs?: () => boolean; webFetchEnabled?: () => boolean; backgroundJobs?: BackgroundJobs; history?: HistoryOptions }) {
   const useOpenAI = provider !== "fixture";
   // An empty provider is the normal server mode: it has no environment default.
   // Explicit providers are still accepted by direct harness callers and the live smoke test.
@@ -246,13 +248,17 @@ export async function openHarness(db: string, provider: Provider, webSearch?: We
     else registry.uninstall(searchExtension);
   }
   refreshTools();
+  if (provider !== "openai-smoke") registry.install(codeMode());
+  if (options?.supervisor) registry.install(options.supervisor);
   const shellEnv = { BRAVE_SEARCH_API_KEY: undefined, BRAVE_API_KEY: undefined, EXA_API_KEY: undefined, FIRECRAWL_API_KEY: undefined };
   const storage = await openNodeSqliteStorage(db);
   const harness = await Harness.open(storage, {
     models, registry,
     // Meter does not yet expose or visualize compaction. Keep automatic
     // compaction off until its effects on history and context are supported.
-    settings: { compaction: { enabled: false } },
+    settings: {
+      get extensions() { return registry.snapshot().installed().filter(e => e.name !== options?.supervisor?.name); },
+      compaction: { enabled: false } },
     env: ({ cwd }) => {
       if (!cwd) throw new Error("Conversation has no working directory");
       if (provider === "openai-smoke") return new LiveProbeEnv({ cwd, shellEnv });
@@ -282,7 +288,7 @@ export async function openHarness(db: string, provider: Provider, webSearch?: We
     await claude.setEnabled(enabled);
     registerClaude();
   }
-  return { harness, models, plugins, refreshTools, setClaudeEnabled, closeClaude: () => claude.close(), model: modelId ? { provider: useOpenAI ? providerId : "faux", modelId } : undefined };
+  return { harness, storage, models, plugins, refreshTools, setClaudeEnabled, closeClaude: () => claude.close(), model: modelId ? { provider: useOpenAI ? providerId : "faux", modelId } : undefined };
 }
 
 export class RequestConflict extends Error {}
@@ -294,7 +300,7 @@ const receipts = defineDocFamily({
   checkpointWhen: () => true,
 });
 
-export async function admit(conversation: Conversation, input: z.infer<typeof submitInput>, validate?: () => Promise<void>) {
+export async function admit(conversation: Conversation, input: z.infer<typeof submitInput>, validate?: () => Promise<void>, onAdmit?: ConversationInit) {
   const fingerprint = createHash("sha256").update(JSON.stringify(
     input.images?.length ? [input.mode, input.content, input.images] : [input.mode, input.content]
   )).digest("hex");
@@ -305,6 +311,7 @@ export async function admit(conversation: Conversation, input: z.infer<typeof su
       return receipt.submissionId;
     }
     await validate?.();
+    await onAdmit?.(tx, conversation.id);
     const submission = await conversation.submit(tx, {
       type: "input", requestId: input.requestId,
       content: input.images?.length
@@ -352,7 +359,7 @@ class ExistingFork extends Error {
 }
 
 /** Retry-safe physical fork and admission. Caller validates tree/path membership. */
-export async function forkAndAdmit(harness: DurableHarness, attached: Conversation, parent: Conversation, at: EntryId, input: z.infer<typeof submitInput>, validate?: () => Promise<void>) {
+export async function forkAndAdmit(harness: DurableHarness, attached: Conversation, parent: Conversation, at: EntryId, input: z.infer<typeof submitInput>, validate?: () => Promise<void>, onAdmit?: ConversationInit, onFork?: ConversationInit) {
   if (input.mode !== "prompt") throw new Error("Fork input must be a prompt");
   const fingerprint = forkFingerprint(String(attached.id), String(parent.id), String(at), input);
   let fork: Conversation;
@@ -368,6 +375,7 @@ export async function forkAndAdmit(harness: DurableHarness, attached: Conversati
         const live = await tx.doc(LiveDoc, attached.id);
         const inbox = await tx.doc(InboxDoc, attached.id);
         if (live.run || inbox.items.length) throw new NavigationBusy("Wait for the current conversation and queued messages to finish");
+        await onFork?.(tx, id);
         operation.fingerprint = fingerprint;
         operation.conversationId = String(id);
       },
@@ -379,7 +387,7 @@ export async function forkAndAdmit(harness: DurableHarness, attached: Conversati
     fork = restored;
   }
   if (process.env.PI_CRASH_POINT === "fork-created") process.kill(process.pid, "SIGKILL");
-  const submissionId = await admit(fork, input, validate);
+  const submissionId = await admit(fork, input, validate, onAdmit);
   if (process.env.PI_CRASH_POINT === "fork-admitted") process.kill(process.pid, "SIGKILL");
   return { conversationId: String(fork.id), submissionId };
 }
@@ -439,6 +447,7 @@ const clip = (text: string, limit = 12_000) =>
   text.length > limit ? text.slice(0, limit) + "\n[output truncated]" : text;
 
 export function entryText(entry: EntryRecord) {
+  if (entry.kind === "meter.conduit.outcomes") return JSON.stringify(entry.data ?? {});
   return (entry.model ?? []).flatMap((message) => {
     if (typeof message.content === "string") return [message.content];
     return message.content.flatMap((block) => block.type === "text" ? [block.text] : []);
@@ -454,7 +463,7 @@ function toolCalls(entry: EntryRecord): ToolCall[] {
   return (assistant?.content ?? []).flatMap((block): ToolCall[] => {
     if (block.type !== "toolCall") return [];
     const target = block.arguments.path ?? block.arguments.file_path ?? block.arguments.command ?? block.arguments.query ?? block.arguments.url;
-    const input = block.arguments.command;
+    const input = block.name === "codemode" ? block.arguments.code : block.arguments.command;
     return [[block.id, typeof target === "string" ? target : undefined, typeof input === "string" ? input : JSON.stringify(block.arguments, null, 2)]];
   });
 }
@@ -550,7 +559,7 @@ function projectEntry(entry: EntryRecord, targets: Map<string, string>, inputs: 
   return {
     id: String(entry.id), kind: entry.kind,
     blocks: assistant?.content.flatMap<{ type: "text" | "thinking"; text: string }>((block) => block.type === "text" ? [{ type: "text" as const, text: block.text }] : block.type === "thinking" && block.thinking ? [{ type: "thinking" as const, text: block.thinking }] : []),
-    text: assistant || entry.kind === "pi.user" ? text : clip(text),
+    text: assistant || entry.kind === "pi.user" || entry.kind === "meter.conduit.outcomes" ? text : clip(text),
     error: assistant?.stopReason === "error" && assistant.errorMessage ? clip(assistant.errorMessage) : undefined,
     imageCount: entryImages(entry).length || undefined,
     toolName: tool?.toolName, toolSucceeded: tool ? !tool.isError : undefined,

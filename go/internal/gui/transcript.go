@@ -41,6 +41,7 @@ type fileDiff struct {
 
 type message struct {
 	blocks                                    []transcript.Part
+	outcomes                                  *transcript.ConduitOutcomes
 	id, label, text, target, stats, errorText string
 	diffPatch                                 string
 	toolCommand, copyMarkdown                 string
@@ -197,6 +198,10 @@ func (a *app) transcriptState(c *ui.Context, p *pane, conversationID string, sta
 			}
 			ui.Column(c).FillWidth().MinWidth(0).Padding(top, 0, 0, 0).Children(func() {
 				paneContent(c, func() {
+					if msg.outcomes != nil {
+						conduitOutcomeCard(c, p, msg)
+						return
+					}
 					if msg.notice {
 						text(c, msg.text, 12, warning).Padding(0, paneGutter, 0, paneTextInset)
 						return
@@ -228,7 +233,7 @@ func (a *app) transcriptState(c *ui.Context, p *pane, conversationID string, sta
 
 func (a *app) transcriptMessage(item transcript.Item) message {
 	msg := message{
-		id: item.ID, label: item.Label, text: item.Text, blocks: item.Parts,
+		id: item.ID, label: item.Label, text: item.Text, blocks: item.Parts, outcomes: item.Outcomes,
 		errorText: item.Error, target: item.Target, toolCommand: item.Command,
 		tool: item.Kind == transcript.Tool, notice: item.Kind == transcript.Notice,
 		user: item.Kind == transcript.Message && item.Label == "user",

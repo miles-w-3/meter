@@ -48,6 +48,7 @@ const BATCH_MS = 1000;
 const MAX_JOBS = 8;
 
 export class BackgroundJobs {
+  lifecycle?: (job: BackgroundJob) => void;
   private readonly records = new Map<string, RecordState>();
   private disposed = false;
   private readonly tails = new Map<string, Promise<void>>();
@@ -78,6 +79,7 @@ export class BackgroundJobs {
     // Match Meter's shell-tool credential isolation.
     for (const key of ["BRAVE_SEARCH_API_KEY", "BRAVE_API_KEY", "EXA_API_KEY", "FIRECRAWL_API_KEY"]) delete env[key];
     if (timeoutMs !== undefined) job.deadlineAt = job.startedAt + timeoutMs;
+    this.lifecycle?.(job);
     const child = spawn("/bin/bash", ["-c", input.command], { cwd: input.cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     job.pid = child.pid;
     let finish!: () => void;
@@ -96,6 +98,7 @@ export class BackgroundJobs {
       if (job.status === "running") job.status = "exited";
       job.exitCode = code; job.signal = signal;
       record.finish();
+      this.lifecycle?.(job);
       if (!this.disposed) this.emit({ type: "exit", job: { ...job } });
     });
     if (timeoutMs !== undefined) {

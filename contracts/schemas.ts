@@ -218,7 +218,24 @@ export const conversationUpdate = z.object({
 export const conversationFrame = z.discriminatedUnion("type", [conversationSnapshot, conversationUpdate]).meta({ id: "ConversationFrame" });
 export const projectInput = z.strictObject({ cwd: z.string().min(1).max(4096), name: z.string().trim().min(1).max(80) }).meta({ id: "ProjectInput" });
 export const projectRenameInput = z.strictObject({ name: z.string().trim().min(1).max(80) }).meta({ id: "ProjectRenameInput" });
-export const projectRecord = z.object({ id: opaque, cwd: z.string(), name: z.string() }).meta({ id: "Project" });
+export const conduitCreate = z.strictObject({ name: z.string().trim().min(1).max(80), selection: selectionInput.optional() }).meta({ id: "ConduitCreate" });
+export const conduitAction = z.strictObject({
+  projectId: z.uuid(), expected: opaque, action: z.enum(["manual", "automatic", "paused", "process", "replace"]),
+}).meta({ id: "ConduitAction" });
+export const conduitInboxRequest = z.strictObject({
+  projectId: z.uuid(), expected: opaque, action: z.enum(["list", "dismiss", "process"]),
+  events: z.array(z.string().min(1).max(200)).max(50).optional(), offset: z.number().int().min(0).max(1000000).optional(),
+}).meta({ id: "ConduitInboxRequest" });
+export const conduitInboxEvent = z.object({
+  event: z.string(), source: z.string(), kind: z.string(), received: z.number().int(),
+  text: z.string(), truncated: z.boolean(), evidence: z.string(), inFlight: z.boolean(),
+}).meta({ id: "ConduitInboxEvent" });
+export const conduitInbox = z.object({ events: z.array(conduitInboxEvent), pending: z.number().int(), offset: z.number().int(), more: z.boolean() }).meta({ id: "ConduitInbox" });
+export const conduitInfo = z.object({
+  id: z.uuid(), active: opaque, tab: z.uuid(), pane: z.uuid(), pending: z.number().int(),
+  mode: z.string(), retired: z.array(opaque),
+}).meta({ id: "ConduitInfo" });
+export const projectRecord = z.object({ conduit: conduitInfo.optional(), id: opaque, cwd: z.string(), name: z.string() }).meta({ id: "Project" });
 export const catalog = z.object({ projects: z.array(projectRecord), conversations: z.array(conversation) }).meta({ id: "Catalog" });
 // restoreEntryId is accepted only for compatibility with layouts saved by earlier builds.
 export const treePosition = z.strictObject({ conversationId: opaque, entryId: opaque, restoreEntryId: opaque.optional() }).meta({ id: "TreePosition" });

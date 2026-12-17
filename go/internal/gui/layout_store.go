@@ -82,6 +82,7 @@ func (a *app) scopePrototypeTabs() {
 	for _, project := range a.catalog.Projects {
 		if id, err := uuid.Parse(project.Id); err == nil {
 			selectProject(&a.layout, id)
+			a.pin(&a.layout, id)
 			return
 		}
 	}
@@ -120,6 +121,7 @@ func (a *app) rememberActiveTab() {
 
 func (a *app) restoreProjectTab(layout *protocol.Layout, project uuid.UUID) {
 	selectProject(layout, project)
+	a.pin(layout, project)
 	if id, ok := a.lastProjectTabs[project]; ok {
 		if i := tabIndex(layout, id); i >= 0 && layout.Tabs[i].ProjectId != nil && *layout.Tabs[i].ProjectId == project {
 			layout.ActiveTab = &id

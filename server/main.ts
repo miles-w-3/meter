@@ -1,12 +1,19 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import { type ConversationInit } from "@earendil-works/pi-durable";
+import { supervisorExtension, prompt, type Command } from "./conduit-tools.ts";
+import { activate, register, type Group } from "./conduit-state.ts";
+import { mailbox, clip } from "./conduit-mail.ts";
+import { conduitCreate, conduitAction, conduitInboxRequest } from "../contracts/schemas.ts";
 import { UtilityTitles } from "./utility.ts";
 import { utilitySettings } from "../contracts/schemas.ts";
 import { claudeProviderId, claudeSessionsBusy } from "./claude-code/session-guard.ts";
 import { createCatalog } from "./catalog.ts";
 import { deliverBackground, discardBackground, enqueueBackground, recoverBackground } from "./background-queue.ts";
+import { admitNotification, conduitNotification, NotificationBusy } from "./notifications.ts";
 import "./oauth-setup.ts";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, lstat, mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readFile, realpath, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { homedir } from "node:os";
@@ -29,7 +36,8 @@ import { discoverHistoryTree } from "./tree.ts";
 import { dictation, dictationWorkerDirectory } from "./dictation.ts";
 import { tts } from "./tts.ts";
 import { installSpeech } from "./tts-install.ts";
-import { InvalidLayout, LayoutConflict, Workspaces } from "./workspaces.ts";
+import { InvalidLayout, LayoutConflict, ProjectNameConflict, Workspaces } from "./workspaces.ts";
+import { allocateConduitDirectory } from "./conduit-directory.ts";
 import { BackgroundJobs, type BackgroundNotice } from "./background-jobs.ts";
 import { userAgentInstructions } from "./agent-prompt.ts";
 
@@ -87,13 +95,14 @@ const workspaces = new Workspaces(join(data, "app.sqlite"));
 const webSearch = new WebSearch(() => workspaces.toolSettings());
 
 const backgroundJobs = new BackgroundJobs(notice => queueBackgroundNotice(notice));
-const { harness, model, models, plugins, refreshTools, setClaudeEnabled, closeClaude } = await openHarness(
+const supervisor = supervisorExtension(dispatch);
+const { harness, storage, model, models, plugins, refreshTools, setClaudeEnabled, closeClaude } = await openHarness(
   join(data, "durable.sqlite"), provider as Provider, webSearch, {
     claudeEnabled: workspaces.providerEnabled(claudeProviderId),
     claudeSessions: workspaces.providerSessions(claudeProviderId),
     computedDiffs: () => workspaces.toolSettings().computedDiffs,
     webFetchEnabled: () => workspaces.toolSettings().webFetch.enabled,
-    backgroundJobs,
+    supervisor, backgroundJobs,
     history: {
       enabled: () => workspaces.toolSettings().historyTools,
       projectFor: (conversationId, cwd) => workspaces.projectFor(conversationId, cwd),
@@ -101,7 +110,7 @@ const { harness, model, models, plugins, refreshTools, setClaudeEnabled, closeCl
   },
 );
 const generation = randomUUID();
-const capabilities = ["history", "retry-submit", "steer", "followup", "abort-target", "catalog", "workspace-layouts", "model-inventory", "model-defaults", "conversation-models", "tool-settings", "background-jobs"];
+const capabilities = ["conduit", "history", "retry-submit", "steer", "followup", "abort-target", "catalog", "workspace-layouts", "model-inventory", "model-defaults", "conversation-models", "tool-settings", "background-jobs"];
 const automaticDictationDir = process.env.PI_DICTATION_DEFAULT_DIR === "1" ? process.env.PI_DICTATION_DIR : undefined;
 const dictationDir = dictationWorkerDirectory(automaticDictationDir ? undefined : process.env.PI_DICTATION_DIR, data, automaticDictationDir || dirname(process.execPath), process.env.METER_DICTATION_ENGINE === "parakeet");
 const voice = dictation(dictationDir, data);
@@ -125,7 +134,6 @@ declare const METER_GIT_REVISION: string;
 declare const METER_GIT_DIRTY: boolean;
 const revision = typeof METER_GIT_REVISION === "string" ? METER_GIT_REVISION : undefined;
 const dirty = typeof METER_GIT_DIRTY === "boolean" ? METER_GIT_DIRTY : undefined;
-harness.resume();
 
 // Fixed window: a busy monitor cannot postpone delivery indefinitely.
 const wakeups = new Map<string, NodeJS.Timeout>();
@@ -138,6 +146,8 @@ function scheduleBackground(conversation: Awaited<ReturnType<typeof conversation
   }, 750));
 }
 async function queueBackgroundNotice(notice: BackgroundNotice) {
+  const binding = workspaces.groupFor(notice.job.conversationId);
+  if (binding && binding.lineage.at(-1)?.conversation !== notice.job.conversationId) return;
   const conversation = await conversationFor(notice.job.conversationId);
   if (await enqueueBackground(conversation, notice)) scheduleBackground(conversation);
 }
@@ -241,6 +251,281 @@ async function withSessionGate<T>(operation: () => Promise<T>): Promise<T> {
   await previous;
   try { return await operation(); } finally { release(); }
 }
+
+const mail = mailbox(workspaces.db, storage, harness);
+workspaces.supervision = mail.info;
+backgroundJobs.lifecycle = job => {
+  const g = workspaces.groups.find(g => g.workers.some(w => w.id === job.conversationId));
+  if (g) mail.job(g.id, job);
+};
+const workers = new Set<string>();
+const dirtyWorkers = new Set<string>();
+harness.observeCommits({
+  advance({ changes }) {
+    if (!workers.size) return;
+    for (const change of changes) {
+      if (change.type === "submission" && workers.has(String(change.value.conversationId)))
+        dirtyWorkers.add(String(change.value.conversationId));
+      if (change.type === "document" && change.kind === "change" && change.record.kind === "pi.live" &&
+        workers.has(String(change.conversationId)) && change.value.runFailure)
+        mail.rememberFailure((change.value as LiveState).runFailure);
+    }
+  },
+  end() {},
+});
+async function projectBindings() {
+  workspaces.groups = (await harness.snapshot(register, context))?.groups ?? [];
+  for (const g of workspaces.groups) {
+    for (const { conversation } of g.lineage) workspaces.associate(conversation, g.project);
+    for (const worker of g.workers) {
+      try { workspaces.placeWorker(g, worker); }
+      catch (error) { console.error("Conduit worker placement", worker.id, error); }
+      if (workers.has(worker.id)) continue;
+      workspaces.associate(worker.id, g.project);
+      workers.add(worker.id);
+      dirtyWorkers.add(worker.id);
+    }
+  }
+}
+await projectBindings();
+harness.resume();
+
+function group(project: string) {
+  const g = workspaces.groups.find(g => g.project === project);
+  if (!g) throw new Problem(404, "not_found", "Conduit not found");
+  return g;
+}
+function activeGroup(caller: string) {
+  const g = workspaces.groups.find(g => g.lineage.at(-1)?.conversation === caller);
+  if (!g) throw new NavigationBusy("No active Conduit authority");
+  return g;
+}
+function writable(id: string) {
+  const g = workspaces.groupFor(id);
+  if (g && g.lineage.at(-1)?.conversation !== id) throw new NavigationBusy("Historical supervisor is read-only");
+}
+function projectView(project: string) {
+  group(project);
+  return workspaces.decorate(workspaces.db.prepare("SELECT * FROM projects WHERE id=?").get(project)!);
+}
+function workerInit(project?: string, request?: string, fingerprint?: string, placement?: Group["workers"][number]["placement"]): ConversationInit | undefined {
+  if (!project || !workspaces.groups.some(g => g.project === project)) return;
+  return async (tx, id) => {
+    const g = (await tx.doc(register)).groups.find(g => g.project === project)!;
+    g.workers.push(request ? { id: String(id), request, fingerprint: fingerprint!, ...(placement ? { placement } : {}) } : { id: String(id) });
+  };
+}
+async function createSupervisor(input: z.infer<typeof conduitCreate>, previous?: Group) {
+  if (input.selection) validateSelection(input.selection);
+  const defaults = currentDefaults();
+  const old = previous?.lineage.at(-1)?.conversation;
+  const agent = old ? await (await conversationFor(old)).agent(context) : undefined;
+  const instructions = await userAgentInstructions(workspaces.toolSettings().userAgentsMd);
+  let root: string;
+  let project: string;
+  if (previous) {
+    root = await canonicalCwd(projectView(previous.project).cwd);
+    project = previous.project;
+  } else {
+    workspaces.assertProjectNameAvailable(input.name);
+    root = await allocateConduitDirectory(data, input.name, path => !!workspaces.projectAtCwd(path));
+    try {
+      const created = workspaces.register(root, input.name);
+      if (!created) throw new Problem(409, "project_exists", "A project already uses this directory. Select it or rename it instead.");
+      project = String(created.id);
+    } catch (error) {
+      // Remove only our own empty reservation, and never a directory another
+      // project registered while allocation was in progress.
+      if (!workspaces.projectAtCwd(root)) await rmdir(root).catch(() => {});
+      throw error;
+    }
+  }
+  await harness.createConversation({
+    ownership: { kind: "ownerless" },
+    agent: { cwd: root, model: input.selection?.model ?? agent?.model ?? defaults.model ?? undefined,
+      thinkingLevel: input.selection?.thinkingLevel ?? agent?.thinkingLevel ?? defaults.thinkingLevel ?? undefined,
+      instructions: [instructions, prompt].filter(Boolean).join("\n\n"), extensions: { add: [supervisor] } },
+    init: async (tx, id) => {
+      if (old) return activate(tx, project, old, id);
+      (await tx.doc(register)).groups.push({ id: randomUUID(), project, tab: randomUUID(), pane: randomUUID(),
+        lineage: [{ conversation: String(id), reason: "create", activated: Date.now() }], workers: [], provisional: [] });
+    },
+  }, context);
+  await projectBindings();
+  return projectView(project);
+}
+
+async function state(id: string) {
+  const c = await conversationFor(id);
+  const live = await harness.snapshot(LiveDoc, c.id, context);
+  const inbox = await harness.snapshot(InboxDoc, c.id, context);
+  const last = (await storage.scanSubmissions({ conversationId: c.id, order: "descending" }, 1, undefined, context)).items[0];
+  return { ...await metadata(c), runId: live?.run && String(live.run.taskId), pending: inbox?.items.length ?? 0,
+    status: live?.run ? "running" : live?.runFailure ? "failed" : "idle",
+    last: last && { submissionId: String(last.id), status: last.status, reason: last.reason, answer: last.answer && String(last.answer) } };
+}
+async function dispatch(caller: string, command: Command, signal?: AbortSignal): Promise<unknown> {
+  await sessionGate;
+  signal?.throwIfAborted();
+  const g = activeGroup(caller);
+  if (command.name === "conduit_models") {
+    const query = command.args.query.toLowerCase();
+    return models.getModels().filter(m => (m.provider + "/" + m.id).toLowerCase().includes(query))
+      .slice(0, 50).map(m => ({ provider: m.provider, modelId: m.id, thinkingLevels: getSupportedThinkingLevels(m) }));
+  }
+  if (command.name === "conduit_lineage") {
+    const offset = command.args.offset ?? 0;
+    return { total: g.lineage.length, bindings: g.lineage.slice().reverse().slice(offset, offset + 50) };
+  }
+  if (command.name === "conduit_mailbox") {
+    const events = mail.pending(g.id, command.args.offset, command.args.acknowledge !== false);
+    if (command.args.acknowledge !== false && events.length) mail.dismiss(g.id, events.map((event: { event: string }) => event.event));
+    return { ...mail.info(g.id), events };
+  }
+  if (command.name === "sessions_list") {
+    const offset = command.args.offset ?? 0;
+    return { total: g.workers.length, sessions: await Promise.all(g.workers.slice(offset, offset + 32).map(w => state(w.id))) };
+  }
+  if (command.name === "session_create") {
+    const args = command.args;
+    return withSessionGate(async () => {
+      const current = activeGroup(caller);
+      const request = args.requestId;
+      const fingerprint = JSON.stringify([args.cwd, args.model.provider, args.model.modelId, args.thinkingLevel]);
+      const saved = current.workers.find(w => w.request === request);
+      if (saved) {
+        if (saved.fingerprint !== fingerprint) throw new RequestConflict("Worker request changed");
+        workspaces.placeWorker(current, saved);
+        return { ...await state(saved.id), placement: saved.placement ? "tab" : "headless", tabId: saved.placement?.tab };
+      }
+      if (current.workers.filter(w => w.request).length >= 64) throw new Error("Project limit of 64 supervisor-created workers reached");
+      validateSelection(args);
+      const workspace = workspaces.placementWorkspace(current);
+      const placement = workspace ? { workspace, tab: randomUUID(), pane: randomUUID() } : undefined;
+      const cwd = await canonicalCwd(args.cwd);
+      const instructions = await userAgentInstructions(workspaces.toolSettings().userAgentsMd);
+      signal?.throwIfAborted();
+      const c = await harness.createConversation({ ownership: { kind: "ownerless" },
+        agent: { cwd, instructions, model: args.model, thinkingLevel: args.thinkingLevel },
+        init: workerInit(g.project, request, fingerprint, placement) }, context);
+      await projectBindings();
+      const worker = workspaces.groups.find(group => group.id === g.id)!.workers.find(w => w.id === String(c.id))!;
+      workspaces.placeWorker(current, worker);
+      return { ...await state(String(c.id)), placement: placement ? "tab" : "headless", tabId: placement?.tab };
+    });
+  }
+  const id = command.args.sessionId;
+  const worker = g.workers.some(w => w.id === id);
+  if (!worker && !(command.name === "session_read" && g.lineage.some(b => b.conversation === id)))
+    throw new Error("Target outside this worker group");
+  const c = await conversationFor(id);
+  if (command.name === "session_status") return state(id);
+  if (command.name === "session_read") {
+    const a = command.args;
+    if (a.jobId) {
+      const row = workspaces.db.prepare("SELECT body FROM outcomes WHERE event=? AND owner=? AND source=?").get(a.jobId, g.id, id);
+      return row ? clip(String(row.body), a.offset) : { unavailable: true };
+    }
+    const page = await c.entries({ order: "descending", minEntryId: a.first ? Number(a.first) as EntryId : undefined,
+      maxEntryId: a.last ? Number(a.last) as EntryId : undefined }, a.limit ?? 10, undefined, context);
+    const entries = page.items.map(e => {
+      const tool = e.model?.find(m => m.role === "toolResult");
+      const assistant = e.model?.find(m => m.role === "assistant");
+      const calls = assistant?.content.filter(b => b.type === "toolCall");
+      const body = a.diffs ? JSON.stringify(entryDiffs(e)) :
+        [entryText(e), assistant?.errorMessage, calls?.length && JSON.stringify(calls)].filter(Boolean).join("\n");
+      return { conversationId: String(e.conversationId), entryId: String(e.id), kind: e.kind,
+        tool: tool?.toolName, failed: tool?.isError, ...clip(body, a.offset, Math.floor(24000 / page.items.length)) };
+    });
+    return { entries, truncated: !!page.next || entries.some(e => e.truncated), unavailable: !entries.length };
+  }
+  if (command.name === "session_wait") {
+    const initial = await state(id);
+    const until = Date.now() + (command.args.timeoutMs ?? 15000);
+    while (Date.now() < until) {
+      await sleep(Math.min(500, until - Date.now()), undefined, { signal });
+      activeGroup(caller);
+      const current = await state(id);
+      if (JSON.stringify(initial) !== JSON.stringify(current)) return { current, timeout: false };
+    }
+    return { current: await state(id), timeout: true };
+  }
+  return withSessionGate(() => control(id, async () => {
+    activeGroup(caller);
+    signal?.throwIfAborted();
+    if (command.name === "session_abort") {
+      const { runId, requestId } = command.args;
+      const saved = workspaces.db.prepare("SELECT run FROM conduit_stops WHERE owner=? AND request=?").get(g.id, requestId);
+      if (saved && saved.run !== id + "/" + runId) throw new RequestConflict("Stop target changed");
+      if (!saved && !await abortTarget(harness, c, runId)) throw new NavigationBusy("Stale run");
+      workspaces.db.prepare("INSERT OR IGNORE INTO conduit_stops VALUES(?,?,?)").run(g.id, requestId, id + "/" + runId);
+      return { stopped: runId };
+    }
+    const { content, requestId } = command.args;
+    const agent = await c.agent(context);
+    await canonicalCwd(agent.cwd ?? "");
+    signal?.throwIfAborted();
+    const submissionId = await admit(c, { requestId: "conduit/" + g.id + "/" + requestId,
+      mode: command.name === "session_send" ? "prompt" : command.name === "session_queue" ? "followup" : "steer",
+      content: "[Conduit " + g.id + "]\n" + content },
+      async () => checkModel(agent.model));
+    return { submissionId };
+  }));
+}
+
+function checkModel(selected?: { provider: string; modelId: string }) {
+  if (!selected || !models.getModel(selected.provider, selected.modelId))
+    throw new NavigationBusy("Choose an available model first");
+}
+
+function previewing(g: Group, pendingOnly = false) {
+  return workspaces.db.prepare("SELECT body FROM layouts WHERE instr(body,?)>0").all(g.pane)
+    .some(row => layout.parse(JSON.parse(String(row.body))).tabs.some(t =>
+      t.nodes.some(n => n.id === g.pane && n.conversationId === g.lineage.at(-1)!.conversation && (pendingOnly ? n.pendingFork : n.treePosition))));
+}
+async function processMail(g: Group, manual: boolean, events?: string[]) {
+  const id = g.lineage.at(-1)!.conversation;
+  activeGroup(id);
+  if (!await mail.reconcile(g.id, id)) return false;
+  const info = mail.info(g.id);
+  if (!info.pending || (!manual && info.mode !== "automatic") || previewing(g)) return false;
+  const c = await conversationFor(id);
+  if ((await harness.snapshot(LiveDoc, c.id, context))?.run || (await harness.snapshot(InboxDoc, c.id, context))?.items.length) return false;
+  const agent = await c.agent(context);
+  try {
+    return await mail.deliver(g.id, id, manual, (requestId, data) =>
+      admitNotification(c, requestId, conduitNotification(data), async () => checkModel(agent.model)), events);
+  } catch (error) {
+    if (error instanceof NotificationBusy) return false;
+    throw error;
+  }
+}
+workspaces.db.exec("CREATE TABLE IF NOT EXISTS conduit_stops(owner TEXT,request TEXT,run TEXT,PRIMARY KEY(owner,request))");
+let sweep = 0;
+async function tick() {
+  // An observer is a latency hint only. Rescan on restart and once a minute.
+  const full = sweep++ % 40 === 0;
+  for (const g of workspaces.groups) {
+    for (const w of g.workers) {
+      if (full) {
+        try { workspaces.placeWorker(g, w); }
+        catch (error) { console.error("Conduit worker placement", w.id, error); }
+      }
+      if (!dirtyWorkers.delete(w.id) && !full) continue;
+      try { await mail.collect(g.id, w.id); }
+      catch (error) { dirtyWorkers.add(w.id); console.error("Conduit collection", w.id, error); }
+    }
+    if (!mail.info(g.id).pending) continue;
+    const id = g.lineage.at(-1)!.conversation;
+    try { await withSessionGate(() => control(id, () => processMail(g, false))); }
+    catch (error) { console.error("Conduit delivery", g.id, error); }
+  }
+}
+let collecting: Promise<void> | undefined;
+const collection = setInterval(() => {
+  if (!collecting && workspaces.groups.length) collecting = tick().finally(() => { collecting = undefined; });
+}, 1500);
+collection.unref();
 
 async function inventory(): Promise<z.infer<typeof wire.modelInventory>> {
   const providers = await Promise.all(models.getProviders().map(async (item): Promise<z.infer<typeof wire.providerInfo>> => {
@@ -435,6 +720,44 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       return reply(res, 200, currentDefaults());
     }
   }
+  if (url.pathname === "/v1/conduits/inbox" && req.method === "POST") {
+    const input = await parseBody(req, conduitInboxRequest);
+    return reply(res, 200, await withSessionGate(() => control(input.expected, async () => {
+      const g = activeGroup(input.expected);
+      if (g.project !== input.projectId) throw new NavigationBusy("Project changed");
+      await mail.reconcile(g.id, input.expected);
+      if (input.action === "dismiss") {
+        try { mail.dismiss(g.id, input.events ?? []); } catch (error) { throw new NavigationBusy(String(error)); }
+      } else if (input.action === "process") {
+        if (mail.info(g.id).mode !== "manual") throw new NavigationBusy("Selected processing requires manual mode");
+        try {
+          if (!await processMail(g, true, input.events ?? [])) throw new NavigationBusy("No pending outcomes or supervisor is busy or browsing history");
+        } catch (error) { throw new NavigationBusy(String(error)); }
+      }
+      return mail.list(g.id, input.offset);
+    })));
+  }
+  if (url.pathname === "/v1/conduits" && req.method === "POST") {
+    const input = await parseBody(req, conduitCreate);
+    return reply(res, 201, await withSessionGate(() => createSupervisor(input)));
+  }
+  const conduit = url.pathname.match(/^\/v1\/conduits\/([a-f0-9-]+)$/);
+  if (conduit && req.method === "GET") return reply(res, 200, projectView(conduit[1]));
+  if (url.pathname === "/v1/conduits" && req.method === "PUT") {
+    const { projectId, action, expected } = await parseBody(req, conduitAction);
+    return reply(res, 200, await withSessionGate(() => control(expected, async () => {
+      const g = activeGroup(expected);
+      if (g.project !== projectId) throw new NavigationBusy("Project changed");
+      if (action === "replace") {
+        if (previewing(g, true) || !await mail.reconcile(g.id, expected)) throw new NavigationBusy("Finish the current send first");
+        return createSupervisor({ name: projectView(projectId).name }, g);
+      }
+      if (action === "process") {
+        if (!await processMail(g, true)) throw new NavigationBusy("No pending outcomes or supervisor is busy or browsing history");
+      } else mail.set(g.id, action);
+      return projectView(projectId);
+    })));
+  }
   if (url.pathname === "/v1/catalog" && req.method === "GET") {
     return reply(res, 200, await catalog());
   }
@@ -453,7 +776,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     const { name } = await parseBody(req, projectRenameInput);
     const updated = workspaces.renameProject(projectPath[1], name);
     if (!updated) throw new Problem(404, "not_found", "Project not found");
-    return reply(res, 200, updated);
+    return reply(res, 200, workspaces.decorate(updated));
   }
   const workspace = url.pathname.match(/^\/v1\/workspaces\/([a-zA-Z0-9_-]{1,64})$/);
   if (workspace) {
@@ -537,9 +860,17 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (projectId && !workspaces.projectExists(projectId)) throw new Problem(404, "not_found", "Project not found");
     const defaults = currentDefaults();
     const instructions = await userAgentInstructions(workspaces.toolSettings().userAgentsMd);
-    const conversation = await harness.createConversation({
-      ownership: { kind: "ownerless" }, agent: { cwd: await canonicalCwd(cwd), model: selection?.model ?? defaults.model ?? undefined, thinkingLevel: selection?.thinkingLevel ?? defaults.thinkingLevel ?? undefined, instructions },
-    }, context);
+    const resolved = await canonicalCwd(cwd);
+    const conversation = await withSessionGate(async () => {
+      const init = workerInit(projectId);
+      const created = await harness.createConversation({
+        init, ownership: { kind: "ownerless" },
+        agent: { cwd: resolved, model: selection?.model ?? defaults.model ?? undefined,
+          thinkingLevel: selection?.thinkingLevel ?? defaults.thinkingLevel ?? undefined, instructions },
+      }, context);
+      if (init) await projectBindings();
+      return created;
+    });
     titles.created(String(conversation.id));
     if (projectId) workspaces.associate(String(conversation.id), projectId);
     return reply(res, 201, await metadata(conversation));
@@ -569,12 +900,38 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       throw new Problem(404, "not_found", "Entry is not on this conversation's history path");
     }
     const agent = await parent.agent(context);
-    const receipt = await withSessionGate(() => control(forkPath[1], () => forkAndAdmit(harness, attached, parent, at, {
-      requestId: input.requestId, mode: "prompt", content: input.content, images: input.images,
-    }, async () => {
-      if (!agent.model) throw new Problem(409, "model_unconfigured", "Set a default model and create a new conversation");
-      if (!models.getModel(agent.model.provider, agent.model.modelId)) throw new Problem(409, "model_unavailable", "The conversation's model is not in the current catalog");
-    })));
+    const receipt = await withSessionGate(() => control(forkPath[1], async () => {
+      const g = workspaces.groupFor(forkPath[1]);
+      const project = workspaces.groups.find(t => t.workers.some(w => w.id === forkPath[1]))?.project;
+      if (g && g.lineage.at(-1)?.conversation !== forkPath[1] &&
+        !g.lineage.some(b => b.request === input.requestId)) throw new NavigationBusy("Retired supervisor");
+      if (g && !g.lineage.some(b => b.conversation === input.parentConversationId))
+        throw new NavigationBusy("Invalid supervisor branch");
+      if (g && !await mail.reconcile(g.id, g.lineage.at(-1)!.conversation)) throw new NavigationBusy("Supervisor is busy");
+      if (g && !g.lineage.some(b => b.request === input.requestId)) {
+        const pending = workspaces.db.prepare("SELECT body FROM layouts WHERE instr(body,?)>0").all(g.pane)
+          .some(row => layout.parse(JSON.parse(String(row.body))).tabs.some(t => t.id === g.tab && t.nodes.some(n =>
+            n.id === g.pane && n.conversationId === forkPath[1] && n.treePosition?.conversationId === input.parentConversationId &&
+            n.treePosition.entryId === input.at && n.pendingFork?.requestId === input.requestId &&
+            n.pendingFork.content === input.content && JSON.stringify(n.pendingFork.images ?? []) === JSON.stringify(input.images ?? []))));
+        if (!pending) throw new NavigationBusy("Continue through the pinned supervisor pane");
+      }
+      return forkAndAdmit(harness, attached, parent, at, {
+        requestId: input.requestId, mode: "prompt", content: input.content, images: input.images,
+      }, async () => {
+        if (!agent.model) throw new Problem(409, "model_unconfigured", "Set a default model and create a new conversation");
+        if (!models.getModel(agent.model.provider, agent.model.modelId)) throw new Problem(409, "model_unavailable", "The conversation's model is not in the current catalog");
+      }, g ? (tx, id) => activate(tx, g.project, forkPath[1], id, {
+        request: input.requestId, parent: input.parentConversationId, at: input.at,
+      }) : workerInit(project), g ? async (tx, id) => {
+        const target = (await tx.doc(register)).groups.find(t => t.id === g.id)!;
+        if (target.lineage.at(-1)?.conversation !== forkPath[1]) throw new NavigationBusy("Retired supervisor");
+        target.provisional.push(String(id));
+        const agent = await tx.doc(AgentDoc, id);
+        delete agent.extensions;
+        delete agent.instructions;
+      } : undefined);
+    }).finally(projectBindings));
     return reply(res, 202, receipt);
   }
   const pathMatch = url.pathname.match(/^\/v1\/conversations\/([1-9][0-9]*)\/path$/);
@@ -680,6 +1037,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (req.method === "GET" && !match[2]) return reply(res, 200, await metadata(conversation));
     if (req.method === "GET" && match[2] === "entries") return reply(res, 200, await history(conversation, url.searchParams.get("before")));
     if (req.method === "PUT" && match[2] === "cwd") {
+      if (workspaces.groupFor(match[1])) throw new NavigationBusy("Supervisor directory is fixed");
       const input = await parseBody(req, cwdInput);
       const cwd = await canonicalCwd(input.cwd);
       const updated = await control(match[1], async () => {
@@ -696,6 +1054,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       const input = await parseBody(req, selectionChange);
       validateSelection(input);
       const updated = await control(match[1], async () => {
+        writable(match[1]);
         await conversation.commit(async (tx) => {
           const live = await tx.doc(LiveDoc, conversation.id);
           const inbox = await tx.doc(InboxDoc, conversation.id);
@@ -716,6 +1075,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (req.method === "POST" && match[2] === "messages") {
       const input = await parseBody(req, submitInput, 11_300_000);
       const submissionId = await withSessionGate(() => control(match[1], async () => {
+        writable(match[1]);
         const agent = await conversation.agent(context);
         const finish = titles.reserve(match[1]);
         let accepted = false;
@@ -744,6 +1104,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
 const server = createServer({ requestTimeout: 7000 }, (req, res) => {
   void route(req, res).catch((error: unknown) => {
     const known = error instanceof Problem ? error :
+      error instanceof ProjectNameConflict ? new Problem(409, "project_name_exists", error.message) :
       error instanceof LayoutConflict ? new Problem(409, "layout_conflict", error.message) :
       error instanceof InvalidLayout ? new Problem(400, "invalid_layout", error.message) :
       error instanceof RequestConflict ? new Problem(409, "request_conflict", error.message) :
@@ -802,7 +1163,8 @@ const closeViewTooLarge = 4413;
 async function attach(ws: WebSocket, id: string, deltas: boolean) {
   const conversation = await conversationFor(id);
   if (ws.readyState !== WebSocket.OPEN) return;
-  if (await recoverBackground(conversation)) scheduleBackground(conversation);
+  const binding = workspaces.groupFor(id);
+  if ((!binding || binding.lineage.at(-1)?.conversation === id) && await recoverBackground(conversation)) scheduleBackground(conversation);
   const watch = await conversation.watch(context, { min: 48, max: 96 });
   ws.once("close", () => { void watch.stop(); });
   if (ws.readyState !== WebSocket.OPEN) return watch.stop();
@@ -884,12 +1246,13 @@ function shutdown() {
   stopping = true;
   titles.cancel();
   clearInterval(heartbeat);
+  clearInterval(collection);
   for (const ws of sockets.clients) ws.terminate();
   voice.close();
   speechInstall?.abort();
   speech.close();
   for (const timer of wakeups.values()) clearTimeout(timer);
-  void backgroundJobs.dispose().then(() => providerSettingTail).then(() => harness.close(context)).then(async () => {
+  void backgroundJobs.dispose().then(() => collecting).then(() => providerSettingTail).then(() => harness.close(context)).then(async () => {
     await closeClaude();
     if (models instanceof ModelRuntime) await models.settleCredentialWrites();
     workspaces.db.close();

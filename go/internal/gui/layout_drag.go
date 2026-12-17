@@ -23,7 +23,7 @@ func (a *app) hasOtherProjectTab(tab protocol.LayoutTab) bool {
 }
 
 func (a *app) canMovePaneToAnotherTab(tab *protocol.LayoutTab, pane protocol.LayoutNode) bool {
-	if pane.PendingFork != nil {
+	if a.pinned(pane.Id) || pane.PendingFork != nil {
 		return false
 	}
 	return slices.ContainsFunc(a.layout.Tabs, func(other protocol.LayoutTab) bool {
@@ -86,6 +86,9 @@ func (a *app) tabDropTarget(target ui.Element, tab protocol.LayoutTab) bool {
 		return over
 	}
 	after := rightHalf(target)
+	if a.pinned(drag.tab) || (a.pinned(tab.Id) && !after) {
+		return false
+	}
 	if reorderedTabs(&a.layout, drag.tab, tab.Id, after) != nil {
 		if over {
 			drawInsertion(target, after)
@@ -104,7 +107,7 @@ func (a *app) transferablePane(drag layoutDrag, target protocol.LayoutTab) (prot
 		return protocol.LayoutNode{}, false
 	}
 	for _, pane := range orderedPanes(&a.layout.Tabs[i]) {
-		if pane.Id == drag.pane && pane.PendingFork == nil {
+		if pane.Id == drag.pane && !a.pinned(pane.Id) && pane.PendingFork == nil {
 			return pane, true
 		}
 	}
@@ -139,6 +142,9 @@ func (a *app) paneDropTarget(target ui.Element, tab *protocol.LayoutTab, panes [
 		return false
 	}
 	after := rightHalf(target)
+	if a.pinned(drag.pane) {
+		return false
+	}
 	if after {
 		slot++
 	}

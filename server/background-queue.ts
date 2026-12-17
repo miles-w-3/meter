@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { defineDocFamily, InboxDoc, LiveDoc, type Conversation, type InboxState, type Tx } from "@earendil-works/pi-durable";
 import type { BackgroundNotice, BackgroundJob } from "./background-jobs.ts";
+import { continueNotifications, notification, stageNotification } from "./notifications.ts";
 
 type Item = InboxState["items"][number];
 type Result = {
@@ -24,7 +25,7 @@ export function results(item: Item): Result[] {
 }
 
 function batch(parts: Result[]) {
-  return { content: parts.map(p => p.text).join("\n\n"), entry: { kind, data: { results: parts } } };
+  return notification(kind, { results: parts }, parts.map(p => p.text).join("\n\n"));
 }
 
 function format(notice: BackgroundNotice): Result {
@@ -42,15 +43,15 @@ function format(notice: BackgroundNotice): Result {
 export function enqueueBackground(c: Conversation, notice: BackgroundNotice) {
   const part = format(notice);
   return c.commit(async tx => {
-    const { items } = await tx.doc(InboxDoc, c.id);
+    const inbox = await tx.doc(InboxDoc, c.id);
+    const { items } = inbox;
     const live = await tx.doc(LiveDoc, c.id);
     const tail = items.at(-1);
     const previous = tail && results(tail);
     if (tail && tail.mode === "followUp" && previous?.length && previous.length < 32 && typeof tail.content === "string" && tail.content.length + part.text.length <= 48000) {
       Object.assign(tail, batch([...previous, part]));
     } else {
-      const { id } = await tx.createSubmission({ conversationId: c.id, type: "input", status: "queued" });
-      items.push({ id, mode: "followUp", ...batch([part]) });
+      await stageNotification(tx, c, inbox, batch([part]));
     }
     return !live.run && !live.runFailure;
   }, context);
@@ -62,7 +63,7 @@ export function deliverBackground(c: Conversation) {
     const { items } = await tx.doc(InboxDoc, c.id);
     if (live.run || live.runFailure || !items.length || !results(items[0]).length) return;
     // continue places the first queued batch and starts a single generation.
-    await c.submit(tx, { type: "continue" });
+    await continueNotifications(tx, c);
   }, context);
 }
 

@@ -136,9 +136,10 @@ strip --strip-unneeded "$folder/meter-dictation"
 revision=$(git rev-parse HEAD)
 dirty=false
 if [[ -n $(git status --porcelain) ]]; then dirty=true; fi
-"${BUN_EXE:-bun}" build server/main.ts --compile --minify-syntax --minify-whitespace \
+"${BUN_EXE:-bun}" build server/main.ts server/conduit-worker.ts --compile --define METER_BUNDLED=true --minify-syntax --minify-whitespace \
   --define "METER_GIT_REVISION=\"$revision\"" --define "METER_GIT_DIRTY=$dirty" \
   --no-compile-autoload-dotenv --no-compile-autoload-bunfig --outfile "$folder/meter-server"
+cp node_modules/quickjs-wasi/quickjs.wasm "$folder/quickjs.wasm"
 (
   cd go
   CGO_ENABLED=1 "${GO_EXE:-go}" build -buildvcs=false -ldflags="-s -w -X main.bundledRevision=$revision -X main.bundledDirty=$dirty" -o "$folder/workspace" ./cmd/workspace

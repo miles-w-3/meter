@@ -16,6 +16,8 @@ type nameEditor struct {
 
 func (a *app) dialogs(c *ui.Context) {
 	a.contextDialog(c)
+	a.conduitInboxDialog(c)
+	a.conduitHistoryDialog(c)
 	if target := a.closePaneConfirm; target != nil {
 		open := true
 		ui.Modal(c.Key("close-running-pane"), &open, func() {
@@ -58,11 +60,32 @@ func (a *app) dialogs(c *ui.Context) {
 			a.closeTabConfirm = nil
 		}
 	}
+	if a.confirmReplace {
+		ui.Modal(c.Key("replace-conduit"), &a.confirmReplace, func() {
+			ui.Column(c).Width(380).Gap(12).Children(func() {
+				pageTitle(c, "Replace supervisor?")
+				text(c, "Start a fresh conversation. The previous conversation stays read-only. Workers and pending outcomes are preserved.", 13, ink)
+				ui.Row(c).Gap(6).Children(func() {
+					if action(c, "Cancel", false) {
+						a.confirmReplace = false
+					}
+					if action(c, "Replace", a.busy()) {
+						a.confirmReplace = false
+						a.changeConduit(a.replaceConduit, "replace")
+					}
+				})
+			})
+		})
+	}
 	if a.projectForm {
 		ui.Modal(c.Key("new-project"), &a.projectForm, func() {
 			ui.Column(c).Width(480).Gap(12).Children(func() {
 				pageTitle(c, "New project")
 				ui.TextInput(c, &a.projectName).Label("Project name").Placeholder("Project name")
+				if action(c, "Create Conduit in a new scratch folder", a.busy() || len(a.layout.Tabs) >= 24 || strings.TrimSpace(a.projectName) == "") {
+					a.registerMode(true)
+				}
+				text(c, "Or choose an existing project folder", 12, muted)
 				submitted := a.pathPicker(c, &a.projectPath)
 				valid := !a.busy() && len(a.layout.Tabs) < 24 && strings.TrimSpace(a.projectName) != "" && strings.TrimSpace(a.projectPath) != ""
 				ui.Row(c).Gap(6).Justify(ui.End).Children(func() {
@@ -246,6 +269,16 @@ func (a *app) jumpTo(conversation protocol.Conversation) {
 	a.save(func(layout *protocol.Layout) {
 		if layout.ActiveProject == nil || *layout.ActiveProject != *projectID {
 			selectProject(layout, *projectID)
+		}
+		a.pin(layout, *projectID)
+		for _, tab := range layout.Tabs {
+			for _, node := range tab.Nodes {
+				if node.ConversationId != nil && *node.ConversationId == conversation.Id {
+					layout.ActiveTab = &tab.Id
+					a.revealPane = node.Id
+					return
+				}
+			}
 		}
 		if layout.ActiveTab == nil {
 			if len(layout.Tabs) >= 24 {

@@ -38,6 +38,7 @@ type pane struct {
 	conversation       string
 	expandedTools      map[string]bool
 	thinkingExpanded   map[string]bool
+	outcomesExpanded   map[string]bool
 	thinkingRun        string
 	transcriptScroll   ui.ScrollState
 	transcriptGuard    transcriptScrollGuard
@@ -114,6 +115,10 @@ type app struct {
 	widthDrag                         *paneResize
 	revealPane                        uuid.UUID
 	projectForm                       bool
+	checkingConduit, confirmReplace   bool
+	inbox                             *conduitInboxState
+	conduitHistory                    *protocol.Project
+	replaceConduit                    protocol.Project
 	tabEditor, cwdEditor              *editor
 	closeTabConfirm                   *uuid.UUID
 	closePaneConfirm                  *paneDrag
@@ -240,6 +245,7 @@ func Run(parent context.Context, api *client.Client, info protocol.ServerInfo, d
 			MinWidth: 850, MinHeight: 550, Content: ui.View(a.view),
 		})
 		a.update = a.window.Update
+		go a.watchConduit()
 		a.refreshTools()
 		a.refreshSpeechStatus()
 		if err := a.window.SetIcon(appIcon); err != nil {

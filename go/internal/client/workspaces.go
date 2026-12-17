@@ -104,3 +104,47 @@ func (c *Client) ToolOutput(ctx context.Context, id, entry string) (string, erro
 	}
 	return "", responseError(res.StatusCode(), res.GetBody())
 }
+
+func (c *Client) CreateConduit(ctx context.Context, name string) (protocol.Project, error) {
+	res, err := c.api.CreateConduitWithResponse(ctx, protocol.ConduitCreate{Name: name})
+	if err != nil {
+		return protocol.Project{}, err
+	}
+	if p := res.GetJSON201(); p != nil {
+		return *p, nil
+	}
+	return protocol.Project{}, responseError(res.StatusCode(), res.GetBody())
+}
+
+func (c *Client) ControlConduit(ctx context.Context, input protocol.ConduitAction) (protocol.Project, error) {
+	res, err := c.api.ControlConduitWithResponse(ctx, input)
+	if err != nil {
+		return protocol.Project{}, err
+	}
+	if p := res.GetJSON200(); p != nil {
+		return *p, nil
+	}
+	return protocol.Project{}, responseError(res.StatusCode(), res.GetBody())
+}
+
+func (c *Client) Conduit(ctx context.Context, id string) (protocol.Project, error) {
+	res, err := c.api.GetConduitWithResponse(ctx, id)
+	if err != nil {
+		return protocol.Project{}, err
+	}
+	if p := res.GetJSON200(); p != nil {
+		return *p, nil
+	}
+	return protocol.Project{}, responseError(res.StatusCode(), res.GetBody())
+}
+
+func (c *Client) ConduitInbox(ctx context.Context, input protocol.ConduitInboxRequest) (protocol.ConduitInbox, error) {
+	res, err := c.api.ConduitInboxWithResponse(ctx, input)
+	if err != nil {
+		return protocol.ConduitInbox{}, err
+	}
+	if body := res.GetJSON200(); body != nil {
+		return *body, nil
+	}
+	return protocol.ConduitInbox{}, responseError(res.StatusCode(), res.GetBody())
+}

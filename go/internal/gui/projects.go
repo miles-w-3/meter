@@ -13,14 +13,21 @@ func (a *app) selectProject(id uuid.UUID) {
 	a.save(func(layout *protocol.Layout) { a.restoreProjectTab(layout, id) })
 }
 
-func (a *app) register() {
+func (a *app) register() { a.registerMode(false) }
+func (a *app) registerMode(conduit bool) {
 	name, path := strings.TrimSpace(a.projectName), expandHome(a.projectPath)
-	if a.busy() || path == "" || name == "" {
+	if a.busy() || (!conduit && path == "") || name == "" {
 		return
 	}
 	a.creating = true
 	go func() {
-		project, err := a.api.RegisterProject(a.ctx, path, name)
+		var project protocol.Project
+		var err error
+		if conduit {
+			project, err = a.api.CreateConduit(a.ctx, name)
+		} else {
+			project, err = a.api.RegisterProject(a.ctx, path, name)
+		}
 		a.update(func() {
 			a.creating = false
 			if err != nil {
@@ -46,6 +53,7 @@ func (a *app) register() {
 			a.projectPath, a.projectName = "", ""
 			a.save(func(layout *protocol.Layout) {
 				selectProject(layout, id)
+				a.pin(layout, id)
 				if layout.ActiveTab == nil {
 					addTab(layout, id, suggestTabName(*layout, id))
 				}

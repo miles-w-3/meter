@@ -139,6 +139,13 @@ func (a *app) viewWithDictation(c *ui.Context, beginDictation func(uuid.UUID, *p
 	a.tickPaneDictation(c, root.FocusWithin(), beginDictation)
 }
 
+func projectIcon(project protocol.Project) *ui.SVG {
+	if project.Conduit != nil {
+		return conduitProjectIcon
+	}
+	return folderIcon
+}
+
 func (a *app) sidebarView(c *ui.Context, project protocol.Project) {
 	ui.Column(c).Width(sidebarWidth).MinWidth(sidebarWidth).MinHeight(0).Background(sidebar).Padding(14, 16).Gap(9).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
@@ -162,7 +169,7 @@ func (a *app) sidebarView(c *ui.Context, project protocol.Project) {
 					}
 					count := a.runningCount(item)
 					row.Children(func() {
-						ui.Icon(c, folderIcon).Size(sidebarIconWidth, sidebarIconWidth).Shrink(0).TextColor(muted).Tooltip(item.Cwd)
+						ui.Icon(c, projectIcon(item)).Size(sidebarIconWidth, sidebarIconWidth).Shrink(0).TextColor(muted).Tooltip(item.Cwd)
 						color := muted
 						if selected {
 							color = ink
@@ -476,7 +483,7 @@ func (a *app) projectHeader(c *ui.Context, project protocol.Project, active *pro
 					dragOver = a.tabDropTarget(row, tab) || dragOver
 					row.Children(func() {
 						chip := ui.ButtonBase(c).Label(tabName(tab)).Height(32).MaxWidth(200).Center().Disabled(a.busy())
-						if !a.busy() && a.hasOtherProjectTab(tab) {
+						if !a.pinned(tab.Id) && !a.busy() && a.hasOtherProjectTab(tab) {
 							chip.Drag(layoutDrag{tab: tab.Id}).Cursor(ui.CursorGrab)
 						}
 						chip.Children(func() {
@@ -492,7 +499,7 @@ func (a *app) projectHeader(c *ui.Context, project protocol.Project, active *pro
 							a.save(func(layout *protocol.Layout) { layout.ActiveTab = &tab.Id })
 						}
 						ui.Row(c.Key("close")).Size(closeSize, closeSize).Shrink(0).Center().Children(func() {
-							if (selected || row.Hovered()) && iconButton(c, closeIcon, "Close tab "+tabName(tab), a.busy()).AlignSelf(ui.Center).Clicked() {
+							if !a.pinned(tab.Id) && (selected || row.Hovered()) && iconButton(c, closeIcon, "Close tab "+tabName(tab), a.busy()).AlignSelf(ui.Center).Clicked() {
 								a.requestCloseTab(tab)
 							}
 						})
@@ -535,6 +542,9 @@ func (a *app) tabStatus(tab protocol.LayoutTab) string {
 }
 
 func (a *app) requestCloseTab(tab protocol.LayoutTab) {
+	if a.pinned(tab.Id) {
+		return
+	}
 	for _, node := range orderedPanes(&tab) {
 		if node.PendingFork != nil {
 			a.notice = "Finish or retry the branch you started before closing this tab."
@@ -568,6 +578,9 @@ func (a *app) closeTab(id uuid.UUID) {
 }
 
 func (a *app) tabMenu(m *ui.Menu, tab protocol.LayoutTab) {
+	if a.pinned(tab.Id) {
+		return
+	}
 	if m.Item("Rename tab").Disabled(a.busy()).Chosen() {
 		a.tabEditor = &editor{id: tab.Id, value: tabName(tab)}
 	}
@@ -729,6 +742,14 @@ func (a *app) renderPane(c *ui.Context, project protocol.Project, tab *protocol.
 	id := *node.ConversationId
 	conversation, _ := a.metadata(id)
 	title := a.conversationPaneTitle(node, conversation)
+	if a.pinned(node.Id) {
+		title = "Conduit · " + project.Name
+	}
+	if a.retired(id) && !a.pinned(node.Id) {
+		a.paneHeader(c, tab, node, "Previous Conduit · read only")
+		ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Children(func() { a.transcript(c, p, id) })
+		return
+	}
 	if node.TreePosition != nil {
 		position := *node.TreePosition
 		a.loadPinnedHistory(p, position)
@@ -772,6 +793,9 @@ func (a *app) renderPane(c *ui.Context, project protocol.Project, tab *protocol.
 	}
 	running := p.connected && p.state.Current.Status == "running"
 	a.paneHeader(c, tab, node, title)
+	if project.Conduit != nil && project.Conduit.Pane == node.Id {
+		a.conduitBar(c, project, running)
+	}
 	ui.Row(c).Grow(1).MinHeight(0).AlignItems(ui.Stretch).Background(contentSurface).Children(func() {
 		a.transcript(c, p, id)
 	})

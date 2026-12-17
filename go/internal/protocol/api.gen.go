@@ -37,6 +37,54 @@ func (e AuthMethodType) Valid() bool {
 	}
 }
 
+// Defines values for ConduitActionAction.
+const (
+	ConduitActionActionAutomatic ConduitActionAction = "automatic"
+	ConduitActionActionManual    ConduitActionAction = "manual"
+	ConduitActionActionPaused    ConduitActionAction = "paused"
+	ConduitActionActionProcess   ConduitActionAction = "process"
+	ConduitActionActionReplace   ConduitActionAction = "replace"
+)
+
+// Valid indicates whether the value is a known member of the ConduitActionAction enum.
+func (e ConduitActionAction) Valid() bool {
+	switch e {
+	case ConduitActionActionAutomatic:
+		return true
+	case ConduitActionActionManual:
+		return true
+	case ConduitActionActionPaused:
+		return true
+	case ConduitActionActionProcess:
+		return true
+	case ConduitActionActionReplace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConduitInboxRequestAction.
+const (
+	ConduitInboxRequestActionDismiss ConduitInboxRequestAction = "dismiss"
+	ConduitInboxRequestActionList    ConduitInboxRequestAction = "list"
+	ConduitInboxRequestActionProcess ConduitInboxRequestAction = "process"
+)
+
+// Valid indicates whether the value is a known member of the ConduitInboxRequestAction enum.
+func (e ConduitInboxRequestAction) Valid() bool {
+	switch e {
+	case ConduitInboxRequestActionDismiss:
+		return true
+	case ConduitInboxRequestActionList:
+		return true
+	case ConduitInboxRequestActionProcess:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConversationSnapshotType.
 const (
 	Snapshot ConversationSnapshotType = "snapshot"
@@ -719,6 +767,65 @@ type Catalog struct {
 	Projects      []Project      `json:"projects"`
 }
 
+// ConduitAction defines model for ConduitAction.
+type ConduitAction struct {
+	Action    ConduitActionAction `json:"action"`
+	Expected  string              `json:"expected"`
+	ProjectId openapi_types.UUID  `json:"projectId"`
+}
+
+// ConduitActionAction defines model for ConduitAction.Action.
+type ConduitActionAction string
+
+// ConduitCreate defines model for ConduitCreate.
+type ConduitCreate struct {
+	Name      string          `json:"name"`
+	Selection *SelectionInput `json:"selection,omitempty"`
+}
+
+// ConduitInbox defines model for ConduitInbox.
+type ConduitInbox struct {
+	Events  []ConduitInboxEvent `json:"events"`
+	More    bool                `json:"more"`
+	Offset  int                 `json:"offset"`
+	Pending int                 `json:"pending"`
+}
+
+// ConduitInboxEvent defines model for ConduitInboxEvent.
+type ConduitInboxEvent struct {
+	Event     string `json:"event"`
+	Evidence  string `json:"evidence"`
+	InFlight  bool   `json:"inFlight"`
+	Kind      string `json:"kind"`
+	Received  int    `json:"received"`
+	Source    string `json:"source"`
+	Text      string `json:"text"`
+	Truncated bool   `json:"truncated"`
+}
+
+// ConduitInboxRequest defines model for ConduitInboxRequest.
+type ConduitInboxRequest struct {
+	Action    ConduitInboxRequestAction `json:"action"`
+	Events    *[]string                 `json:"events,omitempty"`
+	Expected  string                    `json:"expected"`
+	Offset    *int                      `json:"offset,omitempty"`
+	ProjectId openapi_types.UUID        `json:"projectId"`
+}
+
+// ConduitInboxRequestAction defines model for ConduitInboxRequest.Action.
+type ConduitInboxRequestAction string
+
+// ConduitInfo defines model for ConduitInfo.
+type ConduitInfo struct {
+	Active  string             `json:"active"`
+	Id      openapi_types.UUID `json:"id"`
+	Mode    string             `json:"mode"`
+	Pane    openapi_types.UUID `json:"pane"`
+	Pending int                `json:"pending"`
+	Retired []string           `json:"retired"`
+	Tab     openapi_types.UUID `json:"tab"`
+}
+
 // ContextBreakdown defines model for ContextBreakdown.
 type ContextBreakdown struct {
 	AssistantMessages   int `json:"assistantMessages"`
@@ -1025,9 +1132,10 @@ type Problem struct {
 
 // Project defines model for Project.
 type Project struct {
-	Cwd  string `json:"cwd"`
-	Id   string `json:"id"`
-	Name string `json:"name"`
+	Conduit *ConduitInfo `json:"conduit,omitempty"`
+	Cwd     string       `json:"cwd"`
+	Id      string       `json:"id"`
+	Name    string       `json:"name"`
 }
 
 // ProjectInput defines model for ProjectInput.
@@ -1357,6 +1465,15 @@ type GetHistoricalPathParams struct {
 	Before *string `form:"before,omitempty" json:"before,omitempty"`
 }
 
+// CreateConduitJSONRequestBody defines body for CreateConduit for application/json ContentType.
+type CreateConduitJSONRequestBody = ConduitCreate
+
+// ControlConduitJSONRequestBody defines body for ControlConduit for application/json ContentType.
+type ControlConduitJSONRequestBody = ConduitAction
+
+// ConduitInboxJSONRequestBody defines body for ConduitInbox for application/json ContentType.
+type ConduitInboxJSONRequestBody = ConduitInboxRequest
+
 // CreateConversationJSONRequestBody defines body for CreateConversation for application/json ContentType.
 type CreateConversationJSONRequestBody = CreateInput
 
@@ -1583,6 +1700,33 @@ type ClientInterface interface {
 	// GetCatalog performs a GET /v1/catalog (the `GetCatalog` operationId) request.
 	GetCatalog(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
 
+	// CreateConduitWithBody performs a POST /v1/conduits (the `CreateConduit` operationId) request,
+	// with any type of body and a specified content type.
+	CreateConduitWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// CreateConduit performs a POST /v1/conduits (the `CreateConduit` operationId) request.
+	// Takes a body of the `application/json` content type.
+	CreateConduit(ctx context.Context, body CreateConduitJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ControlConduitWithBody performs a PUT /v1/conduits (the `ControlConduit` operationId) request,
+	// with any type of body and a specified content type.
+	ControlConduitWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ControlConduit performs a PUT /v1/conduits (the `ControlConduit` operationId) request.
+	// Takes a body of the `application/json` content type.
+	ControlConduit(ctx context.Context, body ControlConduitJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ConduitInboxWithBody performs a POST /v1/conduits/inbox (the `ConduitInbox` operationId) request,
+	// with any type of body and a specified content type.
+	ConduitInboxWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// ConduitInbox performs a POST /v1/conduits/inbox (the `ConduitInbox` operationId) request.
+	// Takes a body of the `application/json` content type.
+	ConduitInbox(ctx context.Context, body ConduitInboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// GetConduit performs a GET /v1/conduits/{id} (the `GetConduit` operationId) request.
+	GetConduit(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
 	// CreateConversationWithBody performs a POST /v1/conversations (the `CreateConversation` operationId) request,
 	// with any type of body and a specified content type.
 	CreateConversationWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -1784,6 +1928,103 @@ type ClientInterface interface {
 // GetCatalog performs a GET /v1/catalog (the `GetCatalog` operationId) request.
 func (c *Client) GetCatalog(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewGetCatalogRequest(c.Server)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateConduitWithBody performs a POST /v1/conduits (the `CreateConduit` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) CreateConduitWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateConduitRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// CreateConduit performs a POST /v1/conduits (the `CreateConduit` operationId) request.
+// Takes a body of the `application/json` content type.
+func (c *Client) CreateConduit(ctx context.Context, body CreateConduitJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewCreateConduitRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ControlConduitWithBody performs a PUT /v1/conduits (the `ControlConduit` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) ControlConduitWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewControlConduitRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ControlConduit performs a PUT /v1/conduits (the `ControlConduit` operationId) request.
+// Takes a body of the `application/json` content type.
+func (c *Client) ControlConduit(ctx context.Context, body ControlConduitJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewControlConduitRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ConduitInboxWithBody performs a POST /v1/conduits/inbox (the `ConduitInbox` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) ConduitInboxWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewConduitInboxRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// ConduitInbox performs a POST /v1/conduits/inbox (the `ConduitInbox` operationId) request.
+// Takes a body of the `application/json` content type.
+func (c *Client) ConduitInbox(ctx context.Context, body ConduitInboxJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewConduitInboxRequest(c.Server, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// GetConduit performs a GET /v1/conduits/{id} (the `GetConduit` operationId) request.
+func (c *Client) GetConduit(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewGetConduitRequest(c.Server, id)
 	if err != nil {
 		return nil, err
 	}
@@ -2551,6 +2792,160 @@ func NewGetCatalogRequest(server string) (*http.Request, error) {
 	}
 
 	operationPath := fmt.Sprintf("/v1/catalog")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodGet, queryURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+
+	return req, nil
+}
+
+// NewCreateConduitRequest calls the generic CreateConduit builder with application/json body
+func NewCreateConduitRequest(server string, body CreateConduitJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewCreateConduitRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewCreateConduitRequestWithBody constructs an http.Request for the CreateConduit method, with any body, and a specified content type
+func NewCreateConduitRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/conduits")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewControlConduitRequest calls the generic ControlConduit builder with application/json body
+func NewControlConduitRequest(server string, body ControlConduitJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewControlConduitRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewControlConduitRequestWithBody constructs an http.Request for the ControlConduit method, with any body, and a specified content type
+func NewControlConduitRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/conduits")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPut, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewConduitInboxRequest calls the generic ConduitInbox builder with application/json body
+func NewConduitInboxRequest(server string, body ConduitInboxJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewConduitInboxRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewConduitInboxRequestWithBody constructs an http.Request for the ConduitInbox method, with any body, and a specified content type
+func NewConduitInboxRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/conduits/inbox")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
+// NewGetConduitRequest constructs an http.Request for the GetConduit method
+func NewGetConduitRequest(server string, id string) (*http.Request, error) {
+	var err error
+
+	var pathParam0 string
+
+	pathParam0, err = runtime.StyleParamWithOptions("simple", false, "id", id, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationPath, Type: "string", Format: ""})
+	if err != nil {
+		return nil, err
+	}
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/conduits/%s", pathParam0)
 	if operationPath[0] == '/' {
 		operationPath = "." + operationPath
 	}
@@ -4164,6 +4559,41 @@ type ClientWithResponsesInterface interface {
 	// Returns a wrapper object for the known response body format(s).
 	GetCatalogWithResponse(ctx context.Context, reqEditors ...RequestEditorFn) (*GetCatalogResponse, error)
 
+	// CreateConduitWithBodyWithResponse performs a POST /v1/conduits (the `CreateConduit` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	CreateConduitWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateConduitResponse, error)
+
+	// CreateConduitWithResponse performs a POST /v1/conduits (the `CreateConduit` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	CreateConduitWithResponse(ctx context.Context, body CreateConduitJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateConduitResponse, error)
+
+	// ControlConduitWithBodyWithResponse performs a PUT /v1/conduits (the `ControlConduit` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	ControlConduitWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ControlConduitResponse, error)
+
+	// ControlConduitWithResponse performs a PUT /v1/conduits (the `ControlConduit` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	ControlConduitWithResponse(ctx context.Context, body ControlConduitJSONRequestBody, reqEditors ...RequestEditorFn) (*ControlConduitResponse, error)
+
+	// ConduitInboxWithBodyWithResponse performs a POST /v1/conduits/inbox (the `ConduitInbox` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	ConduitInboxWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConduitInboxResponse, error)
+
+	// ConduitInboxWithResponse performs a POST /v1/conduits/inbox (the `ConduitInbox` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	ConduitInboxWithResponse(ctx context.Context, body ConduitInboxJSONRequestBody, reqEditors ...RequestEditorFn) (*ConduitInboxResponse, error)
+
+	// GetConduitWithResponse performs a GET /v1/conduits/{id} (the `GetConduit` operationId) request.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	GetConduitWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetConduitResponse, error)
+
 	// CreateConversationWithBodyWithResponse performs a POST /v1/conversations (the `CreateConversation` operationId) request,
 	// with any type of body and a specified content type.
 	//
@@ -4503,6 +4933,282 @@ func (r GetCatalogResponse) StatusCode() int {
 
 // ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
 func (r GetCatalogResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type CreateConduitResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON201 the response for an HTTP 201 `application/json` response
+	JSON201 *Project
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Problem
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Problem
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Problem
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Problem
+}
+
+// GetJSON201 returns the response for an HTTP 201 `application/json` response
+func (r CreateConduitResponse) GetJSON201() *Project {
+	return r.JSON201
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r CreateConduitResponse) GetJSON400() *Problem {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r CreateConduitResponse) GetJSON404() *Problem {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r CreateConduitResponse) GetJSON409() *Problem {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r CreateConduitResponse) GetJSON500() *Problem {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r CreateConduitResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r CreateConduitResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r CreateConduitResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r CreateConduitResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ControlConduitResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Project
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Problem
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Problem
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Problem
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ControlConduitResponse) GetJSON200() *Project {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ControlConduitResponse) GetJSON400() *Problem {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ControlConduitResponse) GetJSON404() *Problem {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ControlConduitResponse) GetJSON409() *Problem {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r ControlConduitResponse) GetJSON500() *Problem {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r ControlConduitResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ControlConduitResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ControlConduitResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ControlConduitResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type ConduitInboxResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ConduitInbox
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Problem
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Problem
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Problem
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r ConduitInboxResponse) GetJSON200() *ConduitInbox {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r ConduitInboxResponse) GetJSON400() *Problem {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r ConduitInboxResponse) GetJSON404() *Problem {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r ConduitInboxResponse) GetJSON409() *Problem {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r ConduitInboxResponse) GetJSON500() *Problem {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r ConduitInboxResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r ConduitInboxResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r ConduitInboxResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r ConduitInboxResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
+type GetConduitResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *Project
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Problem
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Problem
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Problem
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r GetConduitResponse) GetJSON200() *Project {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r GetConduitResponse) GetJSON400() *Problem {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r GetConduitResponse) GetJSON404() *Problem {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r GetConduitResponse) GetJSON409() *Problem {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r GetConduitResponse) GetJSON500() *Problem {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r GetConduitResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r GetConduitResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r GetConduitResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r GetConduitResponse) ContentType() string {
 	if r.HTTPResponse != nil {
 		return r.HTTPResponse.Header.Get("Content-Type")
 	}
@@ -7127,6 +7833,83 @@ func (c *ClientWithResponses) GetCatalogWithResponse(ctx context.Context, reqEdi
 	return ParseGetCatalogResponse(rsp)
 }
 
+// CreateConduitWithBodyWithResponse performs a POST /v1/conduits (the `CreateConduit` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) CreateConduitWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*CreateConduitResponse, error) {
+	rsp, err := c.CreateConduitWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateConduitResponse(rsp)
+}
+
+// CreateConduitWithResponse performs a POST /v1/conduits (the `CreateConduit` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) CreateConduitWithResponse(ctx context.Context, body CreateConduitJSONRequestBody, reqEditors ...RequestEditorFn) (*CreateConduitResponse, error) {
+	rsp, err := c.CreateConduit(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseCreateConduitResponse(rsp)
+}
+
+// ControlConduitWithBodyWithResponse performs a PUT /v1/conduits (the `ControlConduit` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) ControlConduitWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ControlConduitResponse, error) {
+	rsp, err := c.ControlConduitWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseControlConduitResponse(rsp)
+}
+
+// ControlConduitWithResponse performs a PUT /v1/conduits (the `ControlConduit` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) ControlConduitWithResponse(ctx context.Context, body ControlConduitJSONRequestBody, reqEditors ...RequestEditorFn) (*ControlConduitResponse, error) {
+	rsp, err := c.ControlConduit(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseControlConduitResponse(rsp)
+}
+
+// ConduitInboxWithBodyWithResponse performs a POST /v1/conduits/inbox (the `ConduitInbox` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) ConduitInboxWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*ConduitInboxResponse, error) {
+	rsp, err := c.ConduitInboxWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseConduitInboxResponse(rsp)
+}
+
+// ConduitInboxWithResponse performs a POST /v1/conduits/inbox (the `ConduitInbox` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) ConduitInboxWithResponse(ctx context.Context, body ConduitInboxJSONRequestBody, reqEditors ...RequestEditorFn) (*ConduitInboxResponse, error) {
+	rsp, err := c.ConduitInbox(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseConduitInboxResponse(rsp)
+}
+
+// GetConduitWithResponse performs a GET /v1/conduits/{id} (the `GetConduit` operationId) request.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) GetConduitWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*GetConduitResponse, error) {
+	rsp, err := c.GetConduit(ctx, id, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseGetConduitResponse(rsp)
+}
+
 // CreateConversationWithBodyWithResponse performs a POST /v1/conversations (the `CreateConversation` operationId) request,
 // with any type of body and a specified content type.
 //
@@ -7748,6 +8531,222 @@ func ParseGetCatalogResponse(rsp *http.Response) (*GetCatalogResponse, error) {
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest Catalog
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseCreateConduitResponse parses an HTTP response from a CreateConduitWithResponse call
+func ParseCreateConduitResponse(rsp *http.Response) (*CreateConduitResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &CreateConduitResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 201:
+		var dest Project
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON201 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseControlConduitResponse parses an HTTP response from a ControlConduitWithResponse call
+func ParseControlConduitResponse(rsp *http.Response) (*ControlConduitResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ControlConduitResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Project
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseConduitInboxResponse parses an HTTP response from a ConduitInboxWithResponse call
+func ParseConduitInboxResponse(rsp *http.Response) (*ConduitInboxResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &ConduitInboxResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ConduitInbox
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseGetConduitResponse parses an HTTP response from a GetConduitWithResponse call
+func ParseGetConduitResponse(rsp *http.Response) (*GetConduitResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &GetConduitResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest Project
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

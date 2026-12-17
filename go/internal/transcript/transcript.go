@@ -37,6 +37,7 @@ type Item struct {
 	Parts                                   []Part
 	Entry                                   *protocol.Entry
 	Live                                    *LiveTool
+	Outcomes                                *ConduitOutcomes
 }
 
 func Build(state *client.State, hideThinking bool, expanded map[string]bool) []Item {
@@ -57,6 +58,12 @@ func BuildEntries(entries []protocol.Entry, hideThinking bool) ([]Item, map[stri
 			items = append(items, Item{ID: "cache:" + entry.Id, Kind: Notice, Text: notice})
 		}
 		item := Item{ID: entry.Id, Label: strings.TrimPrefix(entry.Kind, "pi."), Text: clean(entry.Text), Error: clean(deref(entry.Error)), Entry: entry}
+		if entry.Kind == "meter.conduit.outcomes" {
+			item.Kind, item.Label = Notice, "conduit outcomes"
+			item.Outcomes, item.Text = parseConduitOutcomes(entry.Text)
+			items = append(items, item)
+			continue
+		}
 		if entry.Kind == "meter.background" {
 			item.Kind, item.Label = Notice, "background"
 		}

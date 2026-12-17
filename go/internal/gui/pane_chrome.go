@@ -18,7 +18,7 @@ func (a *app) paneHeader(c *ui.Context, tab *protocol.LayoutTab, node protocol.L
 			row := ui.Row(c).FillWidth().Height(28).AlignItems(ui.Center)
 			row.Children(func() {
 				handle := ui.Row(c.Key("handle")).Grow(1).MinWidth(0).AlignItems(ui.Center)
-				if !a.busy() && (len(panes) > 1 || a.canMovePaneToAnotherTab(tab, node)) {
+				if !a.pinned(node.Id) && !a.busy() && (len(panes) > 1 || a.canMovePaneToAnotherTab(tab, node)) {
 					handle.Label("Drag " + title).Cursor(ui.CursorGrab).Drag(layoutDrag{tab: tab.Id, pane: node.Id})
 				}
 				titleColor := ink
@@ -29,6 +29,11 @@ func (a *app) paneHeader(c *ui.Context, tab *protocol.LayoutTab, node protocol.L
 					text(c, title, 13, titleColor).Grow(1).MinWidth(0).SingleLine().Tooltip(title)
 				})
 				if node.ConversationId != nil {
+					if project, ok := a.activeProject(); ok && project.Conduit != nil && project.Conduit.Pane == node.Id && project.Conduit.Active == *node.ConversationId {
+						if action(c, fmt.Sprintf("Inbox · %d", project.Conduit.Pending), a.busy()) {
+							a.openInbox(project)
+						}
+					}
 					p := a.panes[node.Id]
 					if a.speechEnabled {
 						active := a.speech != nil && a.speech.pane == node.Id
@@ -63,11 +68,14 @@ func (a *app) paneHeader(c *ui.Context, tab *protocol.LayoutTab, node protocol.L
 						}
 					}
 				}
-				if iconButton(c, closeIcon, "Close pane", a.busy()).Clicked() {
+				if !a.pinned(node.Id) && iconButton(c, closeIcon, "Close pane", a.busy()).Clicked() {
 					a.requestClosePane(tab.Id, node.Id)
 				}
 			})
 			row.ContextMenu(func(m *ui.Menu) {
+				if a.pinned(node.Id) {
+					return
+				}
 				if m.Item("Rename pane").Disabled(a.busy()).Chosen() {
 					a.nameEditor = &nameEditor{label: "Rename pane", value: title, save: func(name string) {
 						a.save(func(layout *protocol.Layout) {
@@ -90,6 +98,9 @@ func (a *app) paneHeader(c *ui.Context, tab *protocol.LayoutTab, node protocol.L
 }
 
 func (a *app) requestClosePane(tab, node uuid.UUID) {
+	if a.pinned(node) {
+		return
+	}
 	if i := tabIndex(&a.layout, tab); i >= 0 {
 		if j := nodeIndex(&a.layout.Tabs[i], node); j >= 0 {
 			item := a.layout.Tabs[i].Nodes[j]
@@ -116,7 +127,7 @@ func (a *app) closePane(tab, node uuid.UUID) {
 func (a *app) paneStatusLine(c *ui.Context, tab *protocol.LayoutTab, node protocol.LayoutNode, cwd string, locked bool, p *pane) {
 	paneContent(c, func() {
 		ui.Row(c).Height(26).FillWidth().MinWidth(0).Clip().Padding(0, paneGutter, 0, paneTextInset).Gap(16).AlignItems(ui.Center).Children(func() {
-			button := ui.ButtonBase(c).Label("Change folder").Tooltip(cwd).Grow(1).Shrink(1).MinWidth(0).Clip().Padding(2, 0).Radius(controlRadius).Disabled(a.busy() || locked)
+			button := ui.ButtonBase(c).Label("Change folder").Tooltip(cwd).Grow(1).Shrink(1).MinWidth(0).Clip().Padding(2, 0).Radius(controlRadius).Disabled(a.busy() || locked || a.pinned(node.Id))
 			if button.Hovered() && !a.busy() && !locked {
 				button.Background(panel)
 			}

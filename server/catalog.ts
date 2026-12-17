@@ -60,7 +60,8 @@ export function createCatalog(harness: Harness, workspaces: Workspaces, provider
       const page = await harness.commit((tx) => tx.scanConversations({ order: "descending" }, 80, cursor), context);
       for (const row of page.items) {
         // History segments are presented through their tree, not as unrelated sessions.
-        if (row.parent) continue;
+        if (row.parent && !workspaces.groups.some(g => g.workers.some(w => w.id === String(row.id)) ||
+          g.lineage.some(b => b.conversation === String(row.id)))) continue;
         const conversation = await harness.conversation(row.id, context);
         if (conversation) conversations.push(await metadata(conversation));
       }

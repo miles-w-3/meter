@@ -7,6 +7,11 @@ type Layout = z.infer<typeof layout>;
 
 export class LayoutConflict extends Error {}
 export class InvalidLayout extends Error {}
+export class ProjectNameConflict extends Error {
+  constructor() { super("A project with this name already exists. Choose a different name."); }
+}
+
+const projectNameKey = (name: string) => name.trim().toLowerCase();
 
 function conversationIDs(value: Layout) {
   const conversations = new Set<string>();
@@ -93,6 +98,9 @@ export class Workspaces {
       CREATE TABLE IF NOT EXISTS conversation_projects (
         conversation_id TEXT PRIMARY KEY, project_id TEXT NOT NULL REFERENCES projects(id)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS conduit_placements (
+        conversation_id TEXT PRIMARY KEY
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS layouts (
         id TEXT PRIMARY KEY, revision INTEGER NOT NULL, body TEXT NOT NULL
       ) STRICT;
@@ -163,9 +171,55 @@ export class Workspaces {
     this.db.prepare("INSERT INTO provider_sessions VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET body=excluded.body").run(id, JSON.stringify(value));
   }
 
+  groups: import("./conduit-state.ts").Group[] = [];
+  supervision?: (id: string) => { mode: string; pending: number };
+
+  groupFor(id: string) {
+    return this.groups.find(g => g.lineage.some(b => b.conversation === id) || g.provisional.includes(id));
+  }
+
+  decorate(row: Record<string, unknown>) {
+    const g = this.groups.find(g => g.project === row.id);
+    return projectRecord.parse(!g ? row : { ...row, conduit: {
+      id: g.id, tab: g.tab, pane: g.pane, active: g.lineage.at(-1)!.conversation,
+      retired: g.lineage.slice(0,-1).map(b => b.conversation), ...this.supervision!(g.id),
+    } });
+  }
+
+  // A saved pane is a view. Repair obsolete bindings on read without
+  // overwriting the user's other panes or changing their active focus.
+  restore(value: Layout) {
+    for (const g of this.groups) {
+      const tab = value.tabs.find(t => t.id === g.tab);
+      const node = tab?.nodes.find(n => n.id === g.pane);
+      const active = g.lineage.at(-1)!.conversation;
+      if (node && node.conversationId !== active) {
+        node.conversationId = active;
+        delete node.treePosition;
+        delete node.pendingFork;
+      }
+    }
+    return value;
+  }
+
+  private checkPins(before: Layout, next: Layout) {
+    for (const g of this.groups) {
+      const tab = next.tabs.find(t => t.id === g.tab);
+      const opened = before.tabs.some(t => t.id === g.tab) || next.activeProject === g.project || next.tabs.some(t => t.projectId === g.project);
+      const active = g.lineage.at(-1)!.conversation;
+      if (opened && (tab?.projectId !== g.project || next.tabs.find(t => t.projectId === g.project) !== tab || tab.name !== "Conduit" ||
+          !tab.nodes.some(n => n.id === g.pane && n.conversationId === active)))
+        throw new InvalidLayout("Keep the pinned Conduit tab and supervisor pane");
+      for (const t of next.tabs) for (const n of t.nodes) {
+        if (n.conversationId === active && (t !== tab || n.id !== g.pane))
+          throw new InvalidLayout("Conduit is already pinned");
+      }
+    }
+  }
+
   projects() {
     const rows = this.db.prepare("SELECT id, cwd, name FROM projects ORDER BY name, cwd").all();
-    return projectRecord.array().parse(rows);
+    return rows.map(row => this.decorate(row));
   }
 
   projectExists(id: string) {
@@ -193,20 +247,82 @@ export class Workspaces {
     this.db.prepare("INSERT OR IGNORE INTO conversation_projects VALUES (?, ?)").run(conversation, project);
   }
 
+  projectAtCwd(cwd: string) {
+    return this.db.prepare("SELECT id, cwd, name FROM projects WHERE cwd=?").get(cwd);
+  }
+
+  assertProjectNameAvailable(name: string, except?: string) {
+    const key = projectNameKey(name);
+    if (this.db.prepare("SELECT id, name FROM projects").all().some(row => String(row.id) !== except && projectNameKey(String(row.name)) === key))
+      throw new ProjectNameConflict();
+  }
+
   register(cwd: string, name: string) {
+    // An existing directory is never renamed by registration, even if the
+    // submitted name conflicts with some other project.
+    if (this.projectAtCwd(cwd)) return undefined;
+    this.assertProjectNameAvailable(name);
     return this.db.prepare(`
       INSERT INTO projects VALUES (?, ?, ?) ON CONFLICT(cwd) DO NOTHING
       RETURNING id, cwd, name
-    `).get(randomUUID(), cwd, name);
+    `).get(randomUUID(), cwd, name.trim());
   }
 
   renameProject(id: string, name: string) {
-    return this.db.prepare("UPDATE projects SET name=? WHERE id=? RETURNING id, cwd, name").get(name, id);
+    const current = this.db.prepare("SELECT name FROM projects WHERE id=?").get(id);
+    if (!current) return undefined;
+    // Old databases may contain duplicates. An unchanged normalized name is
+    // allowed, but no operation can create an additional collision.
+    if (projectNameKey(String(current.name)) !== projectNameKey(name)) this.assertProjectNameAvailable(name, id);
+    return this.db.prepare("UPDATE projects SET name=? WHERE id=? RETURNING id, cwd, name").get(name.trim(), id);
+  }
+
+  // The supervisor has no window identity. Only a unique saved workspace with
+  // its pin can be selected without guessing which user's layout to change.
+  placementWorkspace(g: import("./conduit-state.ts").Group) {
+    const matches = this.db.prepare("SELECT id, body FROM layouts").all().filter(row => {
+      const value = layout.parse(JSON.parse(String(row.body)));
+      return value.tabs.some(t => t.id === g.tab && t.projectId === g.project &&
+        t.nodes.some(n => n.id === g.pane));
+    });
+    if (matches.length > 1) throw new InvalidLayout("Conduit is open in multiple workspaces; worker placement is ambiguous");
+    if (!matches.length) return undefined;
+    const value = layout.parse(JSON.parse(String(matches[0].body)));
+    if (value.tabs.length >= 24) throw new InvalidLayout("Workspace has reached the 24 tab limit");
+    return String(matches[0].id);
+  }
+
+  // The worker intent is committed in Durable first. A separate SQLite marker
+  // makes projection crash-recoverable without reopening tabs the user closed.
+  placeWorker(g: import("./conduit-state.ts").Group, worker: import("./conduit-state.ts").Group["workers"][number]) {
+    const p = worker.placement;
+    if (!p) return;
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      if (!this.db.prepare("SELECT 1 FROM conduit_placements WHERE conversation_id=?").get(worker.id)) {
+        const row = this.db.prepare("SELECT body FROM layouts WHERE id=?").get(p.workspace);
+        if (!row) throw new InvalidLayout("Worker workspace no longer exists");
+        const value = this.restore(layout.parse(JSON.parse(String(row.body))));
+        if (!value.tabs.some(t => t.id === g.tab && t.projectId === g.project && t.nodes.some(n => n.id === g.pane)))
+          throw new InvalidLayout("Conduit is no longer open in the worker workspace");
+        if (value.tabs.length >= 24) throw new InvalidLayout("Workspace has reached the 24 tab limit");
+        const names = new Set(value.tabs.filter(t => t.projectId === g.project).map(t => (t.name ?? "Main").toLowerCase()));
+        let n = 1;
+        while (names.has(`worker ${n}`)) n++;
+        value.tabs.push({ id: p.tab, projectId: g.project, name: `Worker ${n}`, root: p.pane,
+          nodes: [{ id: p.pane, conversationId: worker.id }] });
+        value.revision++;
+        layout.parse(value);
+        this.db.prepare("UPDATE layouts SET revision=?, body=? WHERE id=?").run(value.revision, JSON.stringify(value), p.workspace);
+        this.db.prepare("INSERT INTO conduit_placements VALUES (?)").run(worker.id);
+      }
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
   }
 
   get(id: string): Layout {
     const row = this.db.prepare("SELECT body FROM layouts WHERE id=?").get(id);
-    return row ? layout.parse(JSON.parse(String(row.body))) : { revision: 0, tabs: [] };
+    return row ? this.restore(layout.parse(JSON.parse(String(row.body)))) : { revision: 0, tabs: [] };
   }
 
   async save(id: string, current: Layout, verify: (id: string) => Promise<unknown>): Promise<Layout> {
@@ -236,6 +352,7 @@ export class Workspaces {
       if (id && !this.projectExists(id)) throw new InvalidLayout("Unknown project");
     }
     for (const id of conversationIDs(current)) await verify(id);
+    this.checkPins(previous, current);
     const next = { ...current, revision: current.revision + 1 };
     const result = this.db.prepare(`
       INSERT INTO layouts (id, revision, body)

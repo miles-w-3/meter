@@ -213,6 +213,9 @@ func (a *app) transcriptState(c *ui.Context, p *pane, conversationID string, sta
 							diffs = a.messageDiffs(p, conversationID, msg.id)
 							msg.diffPatch, msg.computed = diffs.patch, diffs.files
 						}
+						if strings.HasPrefix(msg.label, "schedule_") && !msg.failed && msg.text != "" && a.maySchedule {
+							a.scheduleReceipt(c, msg)
+						}
 						toolRow(c, p, msg)
 						if diffs != nil {
 							diffStatus(c, p, msg.id, msg.diffCount, diffs)

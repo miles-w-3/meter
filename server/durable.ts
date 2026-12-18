@@ -71,7 +71,7 @@ function fixtureProvider() {
     if (prompt === "fixture:web-search" && !results.length) {
       return tool("web_search", { query: "Meter search fixture", limit: 2 });
     }
-    const fixtureCall = /^fixture:(history_search|history_read|codemode|sessions_list|session_\w+|conduit_\w+) (.+)$/.exec(prompt);
+    const fixtureCall = /^fixture:(history_search|history_read|codemode|sessions_list|schedule_\w+|session_\w+|conduit_\w+) (.+)$/.exec(prompt);
     if (fixtureCall && !results.length) return tool(fixtureCall[1], JSON.parse(fixtureCall[2]));
     if (prompt === "fixture:tool-clock") {
       if (!results.length) return tool("bash", { command: "sleep 3" });
@@ -138,7 +138,7 @@ class LiveProbeEnv extends NodeExecutionEnv {
 
 export type Provider = string;
 
-export async function openHarness(db: string, provider: Provider, webSearch?: WebSearch, options?: { supervisor?: Extension; claudeEnabled?: boolean; claudeSessions?: ProviderSessions; computedDiffs?: () => boolean; webFetchEnabled?: () => boolean; backgroundJobs?: BackgroundJobs; history?: HistoryOptions }) {
+export async function openHarness(db: string, provider: Provider, webSearch?: WebSearch, options?: { supervisor?: Extension; scheduling?: Extension; claudeEnabled?: boolean; claudeSessions?: ProviderSessions; computedDiffs?: () => boolean; webFetchEnabled?: () => boolean; backgroundJobs?: BackgroundJobs; history?: HistoryOptions }) {
   const useOpenAI = provider !== "fixture";
   // An empty provider is the normal server mode: it has no environment default.
   // Explicit providers are still accepted by direct harness callers and the live smoke test.
@@ -249,6 +249,7 @@ export async function openHarness(db: string, provider: Provider, webSearch?: We
   }
   refreshTools();
   if (provider !== "openai-smoke") registry.install(codeMode());
+  if (provider !== "openai-smoke" && options?.scheduling) registry.install(options.scheduling);
   if (options?.supervisor) registry.install(options.supervisor);
   const shellEnv = { BRAVE_SEARCH_API_KEY: undefined, BRAVE_API_KEY: undefined, EXA_API_KEY: undefined, FIRECRAWL_API_KEY: undefined };
   const storage = await openNodeSqliteStorage(db);
@@ -407,14 +408,14 @@ export async function recallQueued(conversation: Conversation, submission: strin
     const index = inbox.items.findIndex((item) => String(item.id) === submission);
     if (index < 0) return undefined;
     const item = inbox.items[index];
-    if (item.mode === "write" || item.entry?.kind === "meter.background") return undefined;
+    if (item.mode === "write" || item.entry?.kind === "meter.background" || item.entry?.kind === "meter.schedule") return undefined;
     const blocks = typeof item.content === "string" ? [] : item.content;
     saved.content = typeof item.content === "string" ? item.content : blocks.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
     saved.images = blocks.flatMap((block) => block.type === "image" && block.mimeType === "image/png" ? [{ data: block.data, mimeType: "image/png" as const }] : []);
     saved.recalled = true;
     for (let i = inbox.items.length - 1; i >= index; i--) {
       const removed = inbox.items[i];
-      if (removed.mode === "write" || removed.entry?.kind === "meter.background") continue;
+      if (removed.mode === "write" || removed.entry?.kind === "meter.background" || removed.entry?.kind === "meter.schedule") continue;
       inbox.items.splice(i, 1);
       tx.settleSubmission(removed.id, { status: "unanswered", reason: i === index ? "recalled" : "discarded_after_recall" });
       if (i !== index) saved.clearedAfter++;
@@ -429,7 +430,7 @@ export async function steerQueued(conversation: Conversation, submission: string
     if (!live.run) return false;
     const inbox = await tx.doc(InboxDoc, conversation.id);
     const item = inbox.items.find((item) => String(item.id) === submission);
-    if (!item || item.mode === "write" || item.entry?.kind === "meter.background") return false;
+    if (!item || item.mode === "write" || item.entry?.kind === "meter.background" || item.entry?.kind === "meter.schedule") return false;
     item.mode = "steer";
     return true;
   }, context);
@@ -657,6 +658,7 @@ export function project(value: ConversationView, projections = new EntryProjecti
         id: string; mode: "followUp" | "steer"; text: string; images: number;
         background?: Omit<ReturnType<typeof backgroundResults>[number], "id" | "text">;
       }[] => {
+        if (item.entry?.kind === "meter.schedule") return [];
         const notices = backgroundResults(item);
         if (notices.length) return notices.map(({ id, text, ...background }) => ({
           id, mode: item.mode, text: clip(text, 2000), images: 0, background,

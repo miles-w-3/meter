@@ -67,6 +67,16 @@ func (a *app) viewWithDictation(c *ui.Context, beginDictation func(uuid.UUID, *p
 				ui.Row(c).Padding(0, 16, 0, 0).Gap(8).AlignItems(ui.Center).Children(func() {
 					a.daemonPill(c)
 					a.thinkingToggle(c)
+					if a.maySchedule {
+						if a.schedulePaused {
+							text(c, "Schedules paused", 12, warning)
+						} else if a.scheduleAttention {
+							text(c, "•", 14, warning).Tooltip("Scheduled task needs attention")
+						}
+						if iconButton(c, scheduleIcon, "Scheduled tasks", false).Clicked() {
+							a.openSchedules("")
+						}
+					}
 					if iconButton(c, refreshIcon, "Refresh", a.fetching || a.creating || a.saving).Clicked() {
 						if a.conflict || !a.loaded {
 							a.reload()

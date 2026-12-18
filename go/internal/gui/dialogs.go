@@ -15,6 +15,7 @@ type nameEditor struct {
 }
 
 func (a *app) dialogs(c *ui.Context) {
+	a.scheduleDialog(c)
 	a.contextDialog(c)
 	a.conduitInboxDialog(c)
 	a.conduitHistoryDialog(c)

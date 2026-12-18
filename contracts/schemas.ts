@@ -247,8 +247,36 @@ export const layoutNode = z.strictObject({
 }).meta({ id: "LayoutNode" });
 export const layoutTab = z.strictObject({ id: z.uuid(), name: z.string().trim().min(1).max(80).optional(), projectId: z.uuid().optional(), root: z.uuid(), nodes: z.array(layoutNode).min(1).max(31) }).meta({ id: "LayoutTab" });
 export const layout = z.strictObject({
+  scheduleClose: z.enum(["ask","pause","keep"]).optional(),
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   activeTab: z.uuid().optional(), activeProject: z.uuid().optional(), closedProjects: z.array(z.uuid()).optional(), tabs: z.array(layoutTab).max(24),
 }).meta({ id: "Layout" });
 // Unexported schemas with an id, such as toolOutput and entryImages, are still
 // in the spec: generate.ts emits every schema registered with an id.
+
+// Calendar inputs are wall times. Only the daemon resolves them to instants.
+export const scheduleSpec = z.strictObject({
+  name: z.string().trim().min(1).max(100), kind: z.enum(["reminder","prompt"]),
+  text: z.string().min(1).max(16000), start: z.string().max(19), zone: z.string().max(100),
+  repeat: z.enum(["once","daily","weekly","monthly","interval"]), minutes: z.int().positive().max(5256000).optional(),
+  lifetime: z.enum(["open","persistent"]).optional(),
+}).meta({ id: "ScheduleSpec" });
+export const scheduleRequest = z.strictObject({
+  action: z.enum(["list","preview","create","update","pause","resume","run","delete","pauseAll","resumeAll","poll","ack"]),
+  id: opaque.optional(), target: opaque.optional(), revision: z.int().optional(), spec: scheduleSpec.optional(),
+  confirm: z.boolean().optional(), offset: z.int().nonnegative().optional(), lease: opaque.optional(),
+}).meta({ id: "ScheduleRequest" });
+export const scheduleItem = z.object({
+  id: opaque, spec: scheduleSpec, creator: z.string(), project: z.string(), target: z.string(), conversation: z.string(),
+  revision: z.int(), state: z.string(), reason: z.string(), next: z.int(), display: z.string(), last: z.string(),
+  actions: z.array(z.string()),
+}).meta({ id: "ScheduleItem" });
+export const scheduleRun = z.object({
+  id: opaque, schedule: opaque, name: z.string(), due: z.int(), started: z.int(), finished: z.int(),
+  status: z.string(), detail: z.string(), conversation: z.string(), submission: z.string(), tokens: z.int().optional(),
+  text: z.string(), project: z.string(), attempts: z.int(), delivered: z.int().optional(),
+}).meta({ id: "ScheduleRun" });
+export const scheduleView = z.object({
+  daemon: z.string(), paused: z.boolean(), attention: z.boolean(), message: z.string(), items: z.array(scheduleItem),
+  history: z.array(scheduleRun), more: z.boolean(), lease: z.string().optional(),
+}).meta({ id: "ScheduleView" });

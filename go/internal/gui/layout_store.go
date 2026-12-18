@@ -8,7 +8,9 @@ import (
 	"pi-workspace.local/workspace/internal/protocol"
 )
 
-func (a *app) busy() bool { return !a.loaded || a.saving || a.fetching || a.creating || a.conflict }
+func (a *app) busy() bool {
+	return !a.loaded || a.saving || a.fetching || a.creating || a.conflict || a.scheduleClose != nil
+}
 
 func (a *app) save(edit func(*protocol.Layout)) { a.saveThen(edit, nil) }
 
@@ -23,12 +25,20 @@ func (a *app) saveThen(edit func(*protocol.Layout), done func()) {
 }
 
 func (a *app) saveLayout(next protocol.Layout, done func()) {
+	if a.maySchedule && next.ScheduleClose == nil {
+		next.ScheduleClose = new(protocol.LayoutScheduleCloseAsk)
+	}
 	a.saving = true
 	go func() {
 		layout, err := a.api.SaveLayout(a.ctx, a.name, next)
 		a.update(func() {
 			a.saving = false
 			if err != nil {
+				var closeErr *client.APIError
+				if errors.As(err, &closeErr) && closeErr.Problem.Code == "schedule_close" {
+					a.scheduleClose = &scheduleClosure{next, done, closeErr.Problem.Message}
+					return
+				}
 				a.notice = err.Error()
 				for _, p := range a.panes {
 					if p.pendingFirst {

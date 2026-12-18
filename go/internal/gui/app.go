@@ -86,6 +86,10 @@ type paneDrag struct {
 }
 
 type app struct {
+	schedule                                                         *schedulePanel
+	scheduleClose                                                    *scheduleClosure
+	maySchedule, schedulePaused, scheduleAttention, checkingSchedule bool
+
 	hideThinking                      bool
 	mermaidCache                      map[string]*mermaidEntry
 	mermaidClock                      uint64
@@ -246,6 +250,7 @@ func Run(parent context.Context, api *client.Client, info protocol.ServerInfo, d
 		})
 		a.update = a.window.Update
 		go a.watchConduit()
+		go a.watchSchedules()
 		a.refreshTools()
 		a.refreshSpeechStatus()
 		if err := a.window.SetIcon(appIcon); err != nil {

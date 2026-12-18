@@ -66,6 +66,7 @@ node scripts/tool-clock-test.mjs
 node scripts/web-fetch-test.mjs
 node scripts/compaction-test.mjs
 node scripts/conduit-test.mjs
+node scripts/scheduler-test.mjs
 node scripts/tree-test.mjs
 node scripts/integration.mjs
 python3 scripts/tui-smoke.py

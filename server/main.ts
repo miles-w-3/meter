@@ -1,3 +1,6 @@
+import { scheduler, ScheduleError } from "./scheduler.ts";
+import { scheduleTools } from "./schedule-tools.ts";
+import { scheduleRequest } from "../contracts/schemas.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type ConversationInit } from "@earendil-works/pi-durable";
 import { supervisorExtension, prompt, type Command } from "./conduit-tools.ts";
@@ -96,13 +99,15 @@ const webSearch = new WebSearch(() => workspaces.toolSettings());
 
 const backgroundJobs = new BackgroundJobs(notice => queueBackgroundNotice(notice));
 const supervisor = supervisorExtension(dispatch);
+let schedules: ReturnType<typeof scheduler>;
+const scheduling = scheduleTools((...args) => schedules.command(...args));
 const { harness, storage, model, models, plugins, refreshTools, setClaudeEnabled, closeClaude } = await openHarness(
   join(data, "durable.sqlite"), provider as Provider, webSearch, {
     claudeEnabled: workspaces.providerEnabled(claudeProviderId),
     claudeSessions: workspaces.providerSessions(claudeProviderId),
     computedDiffs: () => workspaces.toolSettings().computedDiffs,
     webFetchEnabled: () => workspaces.toolSettings().webFetch.enabled,
-    supervisor, backgroundJobs,
+    supervisor, scheduling, backgroundJobs,
     history: {
       enabled: () => workspaces.toolSettings().historyTools,
       projectFor: (conversationId, cwd) => workspaces.projectFor(conversationId, cwd),
@@ -110,7 +115,7 @@ const { harness, storage, model, models, plugins, refreshTools, setClaudeEnabled
   },
 );
 const generation = randomUUID();
-const capabilities = ["conduit", "history", "retry-submit", "steer", "followup", "abort-target", "catalog", "workspace-layouts", "model-inventory", "model-defaults", "conversation-models", "tool-settings", "background-jobs"];
+const capabilities = ["schedules", "conduit", "history", "retry-submit", "steer", "followup", "abort-target", "catalog", "workspace-layouts", "model-inventory", "model-defaults", "conversation-models", "tool-settings", "background-jobs"];
 const automaticDictationDir = process.env.PI_DICTATION_DEFAULT_DIR === "1" ? process.env.PI_DICTATION_DIR : undefined;
 const dictationDir = dictationWorkerDirectory(automaticDictationDir ? undefined : process.env.PI_DICTATION_DIR, data, automaticDictationDir || dirname(process.execPath), process.env.METER_DICTATION_ENGINE === "parakeet");
 const voice = dictation(dictationDir, data);
@@ -288,6 +293,12 @@ async function projectBindings() {
   }
 }
 await projectBindings();
+schedules = scheduler({
+  workspaces, storage, harness, daemon: id, resolve: conversationFor, gate: withSessionGate,
+  validate: async c => { writable(String(c.id)); checkModel((await c.agent(context)).model); },
+});
+workspaces.onClosing = schedules.closing;
+await schedules.start();
 harness.resume();
 
 function group(project: string) {
@@ -625,6 +636,9 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     } satisfies z.infer<typeof wire.serverInfo>);
   }
   if (stopping) throw new Problem(503, "server_stopping", "Backend is shutting down");
+  if (url.pathname === "/v1/schedules" && req.method === "POST") {
+    return reply(res, 200, await schedules.command(await parseBody(req, scheduleRequest)));
+  }
   if (url.pathname === "/v1/tts/status" && req.method === "GET") {
     return reply(res, 200, { status: speech.status, downloading: !!speechInstall, enabled: speechEnabled, tableMode: speechTableMode, readWhileGenerating: speechReadWhileGenerating, speed: speechSpeed });
   }
@@ -851,7 +865,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
         return workspaces.save(workspace[1], clean, conversationFor);
       };
       const locked = (index: number): Promise<z.infer<typeof layout>> => index === sources.length ? save() : control(sources[index], () => locked(index + 1));
-      return reply(res, 200, await locked(0));
+      return reply(res, 200, await withSessionGate(() => locked(0)));
     }
   }
   if (url.pathname === "/v1/conversations" && req.method === "POST") {
@@ -1104,6 +1118,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
 const server = createServer({ requestTimeout: 7000 }, (req, res) => {
   void route(req, res).catch((error: unknown) => {
     const known = error instanceof Problem ? error :
+      error instanceof ScheduleError ? new Problem(409, error.message.startsWith("Last pane ·") ? "schedule_close" : "schedule_conflict", error.message) :
       error instanceof ProjectNameConflict ? new Problem(409, "project_name_exists", error.message) :
       error instanceof LayoutConflict ? new Problem(409, "layout_conflict", error.message) :
       error instanceof InvalidLayout ? new Problem(400, "invalid_layout", error.message) :
@@ -1244,6 +1259,7 @@ async function attach(ws: WebSocket, id: string, deltas: boolean) {
 function shutdown() {
   if (stopping) return;
   stopping = true;
+  schedules.stop();
   titles.cancel();
   clearInterval(heartbeat);
   clearInterval(collection);
@@ -1252,7 +1268,7 @@ function shutdown() {
   speechInstall?.abort();
   speech.close();
   for (const timer of wakeups.values()) clearTimeout(timer);
-  void backgroundJobs.dispose().then(() => collecting).then(() => providerSettingTail).then(() => harness.close(context)).then(async () => {
+  void backgroundJobs.dispose().then(() => collecting).then(() => providerSettingTail).then(() => sessionGate).then(() => harness.close(context)).then(async () => {
     await closeClaude();
     if (models instanceof ModelRuntime) await models.settleCredentialWrites();
     workspaces.db.close();

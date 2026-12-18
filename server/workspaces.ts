@@ -325,6 +325,8 @@ export class Workspaces {
     return row ? this.restore(layout.parse(JSON.parse(String(row.body)))) : { revision: 0, tabs: [] };
   }
 
+  onClosing?: (id: string, before: Layout, next: Layout, choice: Layout["scheduleClose"]) => void;
+
   async save(id: string, current: Layout, verify: (id: string) => Promise<unknown>): Promise<Layout> {
     const previous = this.get(id);
     if (previous.revision !== current.revision) throw new LayoutConflict("Workspace changed. Reload layout before editing.");
@@ -353,13 +355,19 @@ export class Workspaces {
     }
     for (const id of conversationIDs(current)) await verify(id);
     this.checkPins(previous, current);
-    const next = { ...current, revision: current.revision + 1 };
-    const result = this.db.prepare(`
-      INSERT INTO layouts (id, revision, body)
-      SELECT ?, ?, ? WHERE ? = 0 OR EXISTS(SELECT 1 FROM layouts WHERE id = ?)
-      ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, body=excluded.body WHERE layouts.revision=?
-    `).run(id, next.revision, JSON.stringify(next), current.revision, id, current.revision);
-    if (!result.changes) throw new LayoutConflict("Workspace changed. Reload layout before editing.");
+    const { scheduleClose, ...saved } = current;
+    const next = { ...saved, revision: current.revision + 1 };
+    this.db.exec("BEGIN IMMEDIATE");
+    try {
+      this.onClosing?.(id, previous, next, scheduleClose);
+      const result = this.db.prepare(`
+        INSERT INTO layouts (id, revision, body)
+        SELECT ?, ?, ? WHERE ? = 0 OR EXISTS(SELECT 1 FROM layouts WHERE id = ?)
+        ON CONFLICT(id) DO UPDATE SET revision=excluded.revision, body=excluded.body WHERE layouts.revision=?
+      `).run(id, next.revision, JSON.stringify(next), current.revision, id, current.revision);
+      if (!result.changes) throw new LayoutConflict("Workspace changed. Reload layout before editing.");
+      this.db.exec("COMMIT");
+    } catch (error) { this.db.exec("ROLLBACK"); throw error; }
     return next;
   }
 }

@@ -148,3 +148,14 @@ func (c *Client) ConduitInbox(ctx context.Context, input protocol.ConduitInboxRe
 	}
 	return protocol.ConduitInbox{}, responseError(res.StatusCode(), res.GetBody())
 }
+
+func (c *Client) Schedules(ctx context.Context, input protocol.ScheduleRequest) (protocol.ScheduleView, error) {
+	res, err := c.api.SchedulesWithResponse(ctx, input)
+	if err != nil {
+		return protocol.ScheduleView{}, err
+	}
+	if v := res.GetJSON200(); v != nil {
+		return *v, nil
+	}
+	return protocol.ScheduleView{}, responseError(res.StatusCode(), res.GetBody())
+}

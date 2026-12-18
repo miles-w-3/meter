@@ -102,13 +102,13 @@ func (e ConversationSnapshotType) Valid() bool {
 
 // Defines values for ConversationUpdateType.
 const (
-	Update ConversationUpdateType = "update"
+	ConversationUpdateTypeUpdate ConversationUpdateType = "update"
 )
 
 // Valid indicates whether the value is a known member of the ConversationUpdateType enum.
 func (e ConversationUpdateType) Valid() bool {
 	switch e {
-	case Update:
+	case ConversationUpdateTypeUpdate:
 		return true
 	default:
 		return false
@@ -184,6 +184,27 @@ const (
 func (e ImageAttachmentMimeType) Valid() bool {
 	switch e {
 	case Imagepng:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for LayoutScheduleClose.
+const (
+	LayoutScheduleCloseAsk   LayoutScheduleClose = "ask"
+	LayoutScheduleCloseKeep  LayoutScheduleClose = "keep"
+	LayoutScheduleClosePause LayoutScheduleClose = "pause"
+)
+
+// Valid indicates whether the value is a known member of the LayoutScheduleClose enum.
+func (e LayoutScheduleClose) Valid() bool {
+	switch e {
+	case LayoutScheduleCloseAsk:
+		return true
+	case LayoutScheduleCloseKeep:
+		return true
+	case LayoutScheduleClosePause:
 		return true
 	default:
 		return false
@@ -352,6 +373,117 @@ func (e QueuedMessageMode) Valid() bool {
 	case QueuedMessageModeFollowUp:
 		return true
 	case QueuedMessageModeSteer:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ScheduleRequestAction.
+const (
+	ScheduleRequestActionAck       ScheduleRequestAction = "ack"
+	ScheduleRequestActionCreate    ScheduleRequestAction = "create"
+	ScheduleRequestActionDelete    ScheduleRequestAction = "delete"
+	ScheduleRequestActionList      ScheduleRequestAction = "list"
+	ScheduleRequestActionPause     ScheduleRequestAction = "pause"
+	ScheduleRequestActionPauseAll  ScheduleRequestAction = "pauseAll"
+	ScheduleRequestActionPoll      ScheduleRequestAction = "poll"
+	ScheduleRequestActionPreview   ScheduleRequestAction = "preview"
+	ScheduleRequestActionResume    ScheduleRequestAction = "resume"
+	ScheduleRequestActionResumeAll ScheduleRequestAction = "resumeAll"
+	ScheduleRequestActionRun       ScheduleRequestAction = "run"
+	ScheduleRequestActionUpdate    ScheduleRequestAction = "update"
+)
+
+// Valid indicates whether the value is a known member of the ScheduleRequestAction enum.
+func (e ScheduleRequestAction) Valid() bool {
+	switch e {
+	case ScheduleRequestActionAck:
+		return true
+	case ScheduleRequestActionCreate:
+		return true
+	case ScheduleRequestActionDelete:
+		return true
+	case ScheduleRequestActionList:
+		return true
+	case ScheduleRequestActionPause:
+		return true
+	case ScheduleRequestActionPauseAll:
+		return true
+	case ScheduleRequestActionPoll:
+		return true
+	case ScheduleRequestActionPreview:
+		return true
+	case ScheduleRequestActionResume:
+		return true
+	case ScheduleRequestActionResumeAll:
+		return true
+	case ScheduleRequestActionRun:
+		return true
+	case ScheduleRequestActionUpdate:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ScheduleSpecKind.
+const (
+	ScheduleSpecKindPrompt   ScheduleSpecKind = "prompt"
+	ScheduleSpecKindReminder ScheduleSpecKind = "reminder"
+)
+
+// Valid indicates whether the value is a known member of the ScheduleSpecKind enum.
+func (e ScheduleSpecKind) Valid() bool {
+	switch e {
+	case ScheduleSpecKindPrompt:
+		return true
+	case ScheduleSpecKindReminder:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ScheduleSpecLifetime.
+const (
+	Open       ScheduleSpecLifetime = "open"
+	Persistent ScheduleSpecLifetime = "persistent"
+)
+
+// Valid indicates whether the value is a known member of the ScheduleSpecLifetime enum.
+func (e ScheduleSpecLifetime) Valid() bool {
+	switch e {
+	case Open:
+		return true
+	case Persistent:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ScheduleSpecRepeat.
+const (
+	Daily    ScheduleSpecRepeat = "daily"
+	Interval ScheduleSpecRepeat = "interval"
+	Monthly  ScheduleSpecRepeat = "monthly"
+	Once     ScheduleSpecRepeat = "once"
+	Weekly   ScheduleSpecRepeat = "weekly"
+)
+
+// Valid indicates whether the value is a known member of the ScheduleSpecRepeat enum.
+func (e ScheduleSpecRepeat) Valid() bool {
+	switch e {
+	case Daily:
+		return true
+	case Interval:
+		return true
+	case Monthly:
+		return true
+	case Once:
+		return true
+	case Weekly:
 		return true
 	default:
 		return false
@@ -1041,8 +1173,12 @@ type Layout struct {
 	ActiveTab      *openapi_types.UUID   `json:"activeTab,omitempty"`
 	ClosedProjects *[]openapi_types.UUID `json:"closedProjects,omitempty"`
 	Revision       int                   `json:"revision"`
+	ScheduleClose  *LayoutScheduleClose  `json:"scheduleClose,omitempty"`
 	Tabs           []LayoutTab           `json:"tabs"`
 }
+
+// LayoutScheduleClose defines model for Layout.ScheduleClose.
+type LayoutScheduleClose string
 
 // LayoutNode defines model for LayoutNode.
 type LayoutNode struct {
@@ -1246,6 +1382,90 @@ type RecalledMessage struct {
 // Receipt defines model for Receipt.
 type Receipt struct {
 	SubmissionId string `json:"submissionId"`
+}
+
+// ScheduleItem defines model for ScheduleItem.
+type ScheduleItem struct {
+	Actions      []string     `json:"actions"`
+	Conversation string       `json:"conversation"`
+	Creator      string       `json:"creator"`
+	Display      string       `json:"display"`
+	Id           string       `json:"id"`
+	Last         string       `json:"last"`
+	Next         int          `json:"next"`
+	Project      string       `json:"project"`
+	Reason       string       `json:"reason"`
+	Revision     int          `json:"revision"`
+	Spec         ScheduleSpec `json:"spec"`
+	State        string       `json:"state"`
+	Target       string       `json:"target"`
+}
+
+// ScheduleRequest defines model for ScheduleRequest.
+type ScheduleRequest struct {
+	Action   ScheduleRequestAction `json:"action"`
+	Confirm  *bool                 `json:"confirm,omitempty"`
+	Id       *string               `json:"id,omitempty"`
+	Lease    *string               `json:"lease,omitempty"`
+	Offset   *int                  `json:"offset,omitempty"`
+	Revision *int                  `json:"revision,omitempty"`
+	Spec     *ScheduleSpec         `json:"spec,omitempty"`
+	Target   *string               `json:"target,omitempty"`
+}
+
+// ScheduleRequestAction defines model for ScheduleRequest.Action.
+type ScheduleRequestAction string
+
+// ScheduleRun defines model for ScheduleRun.
+type ScheduleRun struct {
+	Attempts     int    `json:"attempts"`
+	Conversation string `json:"conversation"`
+	Delivered    *int   `json:"delivered,omitempty"`
+	Detail       string `json:"detail"`
+	Due          int    `json:"due"`
+	Finished     int    `json:"finished"`
+	Id           string `json:"id"`
+	Name         string `json:"name"`
+	Project      string `json:"project"`
+	Schedule     string `json:"schedule"`
+	Started      int    `json:"started"`
+	Status       string `json:"status"`
+	Submission   string `json:"submission"`
+	Text         string `json:"text"`
+	Tokens       *int   `json:"tokens,omitempty"`
+}
+
+// ScheduleSpec defines model for ScheduleSpec.
+type ScheduleSpec struct {
+	Kind     ScheduleSpecKind      `json:"kind"`
+	Lifetime *ScheduleSpecLifetime `json:"lifetime,omitempty"`
+	Minutes  *int                  `json:"minutes,omitempty"`
+	Name     string                `json:"name"`
+	Repeat   ScheduleSpecRepeat    `json:"repeat"`
+	Start    string                `json:"start"`
+	Text     string                `json:"text"`
+	Zone     string                `json:"zone"`
+}
+
+// ScheduleSpecKind defines model for ScheduleSpec.Kind.
+type ScheduleSpecKind string
+
+// ScheduleSpecLifetime defines model for ScheduleSpec.Lifetime.
+type ScheduleSpecLifetime string
+
+// ScheduleSpecRepeat defines model for ScheduleSpec.Repeat.
+type ScheduleSpecRepeat string
+
+// ScheduleView defines model for ScheduleView.
+type ScheduleView struct {
+	Attention bool           `json:"attention"`
+	Daemon    string         `json:"daemon"`
+	History   []ScheduleRun  `json:"history"`
+	Items     []ScheduleItem `json:"items"`
+	Lease     *string        `json:"lease,omitempty"`
+	Message   string         `json:"message"`
+	More      bool           `json:"more"`
+	Paused    bool           `json:"paused"`
 }
 
 // SearchProvider defines model for SearchProvider.
@@ -1506,6 +1726,9 @@ type RenameProjectJSONRequestBody = ProjectRenameInput
 
 // SetProviderJSONRequestBody defines body for SetProvider for application/json ContentType.
 type SetProviderJSONRequestBody = ProviderSetting
+
+// SchedulesJSONRequestBody defines body for Schedules for application/json ContentType.
+type SchedulesJSONRequestBody = ScheduleRequest
 
 // SetDefaultsJSONRequestBody defines body for SetDefaults for application/json ContentType.
 type SetDefaultsJSONRequestBody = DefaultSettings
@@ -1859,6 +2082,14 @@ type ClientInterface interface {
 
 	// RefreshProvider performs a POST /v1/providers/{id}/refresh (the `RefreshProvider` operationId) request.
 	RefreshProvider(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// SchedulesWithBody performs a POST /v1/schedules (the `Schedules` operationId) request,
+	// with any type of body and a specified content type.
+	SchedulesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error)
+
+	// Schedules performs a POST /v1/schedules (the `Schedules` operationId) request.
+	// Takes a body of the `application/json` content type.
+	Schedules(ctx context.Context, body SchedulesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error)
 
 	// GetServer performs a GET /v1/server (the `GetServer` operationId) request.
 	GetServer(ctx context.Context, reqEditors ...RequestEditorFn) (*http.Response, error)
@@ -2528,6 +2759,34 @@ func (c *Client) SetProvider(ctx context.Context, id string, body SetProviderJSO
 // RefreshProvider performs a POST /v1/providers/{id}/refresh (the `RefreshProvider` operationId) request.
 func (c *Client) RefreshProvider(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*http.Response, error) {
 	req, err := NewRefreshProviderRequest(c.Server, id)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// SchedulesWithBody performs a POST /v1/schedules (the `Schedules` operationId) request,
+// with any type of body and a specified content type.
+func (c *Client) SchedulesWithBody(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSchedulesRequestWithBody(c.Server, contentType, body)
+	if err != nil {
+		return nil, err
+	}
+	req = req.WithContext(ctx)
+	if err := c.applyEditors(ctx, req, reqEditors); err != nil {
+		return nil, err
+	}
+	return c.Client.Do(req)
+}
+
+// Schedules performs a POST /v1/schedules (the `Schedules` operationId) request.
+// Takes a body of the `application/json` content type.
+func (c *Client) Schedules(ctx context.Context, body SchedulesJSONRequestBody, reqEditors ...RequestEditorFn) (*http.Response, error) {
+	req, err := NewSchedulesRequest(c.Server, body)
 	if err != nil {
 		return nil, err
 	}
@@ -4080,6 +4339,46 @@ func NewRefreshProviderRequest(server string, id string) (*http.Request, error) 
 	return req, nil
 }
 
+// NewSchedulesRequest calls the generic Schedules builder with application/json body
+func NewSchedulesRequest(server string, body SchedulesJSONRequestBody) (*http.Request, error) {
+	var bodyReader io.Reader
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	bodyReader = bytes.NewReader(buf)
+	return NewSchedulesRequestWithBody(server, "application/json", bodyReader)
+}
+
+// NewSchedulesRequestWithBody constructs an http.Request for the Schedules method, with any body, and a specified content type
+func NewSchedulesRequestWithBody(server string, contentType string, body io.Reader) (*http.Request, error) {
+	var err error
+
+	serverURL, err := url.Parse(server)
+	if err != nil {
+		return nil, err
+	}
+
+	operationPath := fmt.Sprintf("/v1/schedules")
+	if operationPath[0] == '/' {
+		operationPath = "." + operationPath
+	}
+
+	queryURL, err := serverURL.Parse(operationPath)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := http.NewRequest(http.MethodPost, queryURL.String(), body)
+	if err != nil {
+		return nil, err
+	}
+
+	req.Header.Add("Content-Type", contentType)
+
+	return req, nil
+}
+
 // NewGetServerRequest constructs an http.Request for the GetServer method
 func NewGetServerRequest(server string) (*http.Request, error) {
 	var err error
@@ -4778,6 +5077,16 @@ type ClientWithResponsesInterface interface {
 	//
 	// Returns a wrapper object for the known response body format(s).
 	RefreshProviderWithResponse(ctx context.Context, id string, reqEditors ...RequestEditorFn) (*RefreshProviderResponse, error)
+
+	// SchedulesWithBodyWithResponse performs a POST /v1/schedules (the `Schedules` operationId) request,
+	// with any type of body and a specified content type.
+	//
+	// Returns a wrapper object for the known response body format(s).
+	SchedulesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SchedulesResponse, error)
+
+	// SchedulesWithResponse performs a POST /v1/schedules (the `Schedules` operationId) request.
+	// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+	SchedulesWithResponse(ctx context.Context, body SchedulesJSONRequestBody, reqEditors ...RequestEditorFn) (*SchedulesResponse, error)
 
 	// GetServerWithResponse performs a GET /v1/server (the `GetServer` operationId) request.
 	//
@@ -6988,6 +7297,75 @@ func (r RefreshProviderResponse) ContentType() string {
 	return ""
 }
 
+type SchedulesResponse struct {
+	Body         []byte
+	HTTPResponse *http.Response
+	// JSON200 the response for an HTTP 200 `application/json` response
+	JSON200 *ScheduleView
+	// JSON400 the response for an HTTP 400 `application/json` response
+	JSON400 *Problem
+	// JSON404 the response for an HTTP 404 `application/json` response
+	JSON404 *Problem
+	// JSON409 the response for an HTTP 409 `application/json` response
+	JSON409 *Problem
+	// JSON500 the response for an HTTP 500 `application/json` response
+	JSON500 *Problem
+}
+
+// GetJSON200 returns the response for an HTTP 200 `application/json` response
+func (r SchedulesResponse) GetJSON200() *ScheduleView {
+	return r.JSON200
+}
+
+// GetJSON400 returns the response for an HTTP 400 `application/json` response
+func (r SchedulesResponse) GetJSON400() *Problem {
+	return r.JSON400
+}
+
+// GetJSON404 returns the response for an HTTP 404 `application/json` response
+func (r SchedulesResponse) GetJSON404() *Problem {
+	return r.JSON404
+}
+
+// GetJSON409 returns the response for an HTTP 409 `application/json` response
+func (r SchedulesResponse) GetJSON409() *Problem {
+	return r.JSON409
+}
+
+// GetJSON500 returns the response for an HTTP 500 `application/json` response
+func (r SchedulesResponse) GetJSON500() *Problem {
+	return r.JSON500
+}
+
+// GetBody returns the raw response body bytes
+func (r SchedulesResponse) GetBody() []byte {
+	return r.Body
+}
+
+// Status returns HTTPResponse.Status
+func (r SchedulesResponse) Status() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Status
+	}
+	return http.StatusText(0)
+}
+
+// StatusCode returns HTTPResponse.StatusCode
+func (r SchedulesResponse) StatusCode() int {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.StatusCode
+	}
+	return 0
+}
+
+// ContentType is a convenience method to retrieve the Content-Type value from the HTTP response headers
+func (r SchedulesResponse) ContentType() string {
+	if r.HTTPResponse != nil {
+		return r.HTTPResponse.Header.Get("Content-Type")
+	}
+	return ""
+}
+
 type GetServerResponse struct {
 	Body         []byte
 	HTTPResponse *http.Response
@@ -8315,6 +8693,28 @@ func (c *ClientWithResponses) RefreshProviderWithResponse(ctx context.Context, i
 		return nil, err
 	}
 	return ParseRefreshProviderResponse(rsp)
+}
+
+// SchedulesWithBodyWithResponse performs a POST /v1/schedules (the `Schedules` operationId) request,
+// with any type of body and a specified content type.
+//
+// Returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) SchedulesWithBodyWithResponse(ctx context.Context, contentType string, body io.Reader, reqEditors ...RequestEditorFn) (*SchedulesResponse, error) {
+	rsp, err := c.SchedulesWithBody(ctx, contentType, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSchedulesResponse(rsp)
+}
+
+// SchedulesWithResponse performs a POST /v1/schedules (the `Schedules` operationId) request.
+// Takes a body of the `application/json` content type, and returns a wrapper object for the known response body format(s).
+func (c *ClientWithResponses) SchedulesWithResponse(ctx context.Context, body SchedulesJSONRequestBody, reqEditors ...RequestEditorFn) (*SchedulesResponse, error) {
+	rsp, err := c.Schedules(ctx, body, reqEditors...)
+	if err != nil {
+		return nil, err
+	}
+	return ParseSchedulesResponse(rsp)
 }
 
 // GetServerWithResponse performs a GET /v1/server (the `GetServer` operationId) request.
@@ -10139,6 +10539,60 @@ func ParseRefreshProviderResponse(rsp *http.Response) (*RefreshProviderResponse,
 	switch {
 	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
 		var dest ModelInventory
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON200 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 400:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON400 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 404:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON404 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 409:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON409 = &dest
+
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 500:
+		var dest Problem
+		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
+			return nil, err
+		}
+		response.JSON500 = &dest
+
+	}
+
+	return response, nil
+}
+
+// ParseSchedulesResponse parses an HTTP response from a SchedulesWithResponse call
+func ParseSchedulesResponse(rsp *http.Response) (*SchedulesResponse, error) {
+	bodyBytes, err := io.ReadAll(rsp.Body)
+	defer func() { _ = rsp.Body.Close() }()
+	if err != nil {
+		return nil, err
+	}
+
+	response := &SchedulesResponse{
+		Body:         bodyBytes,
+		HTTPResponse: rsp,
+	}
+
+	switch {
+	case strings.Contains(rsp.Header.Get("Content-Type"), "json") && rsp.StatusCode == 200:
+		var dest ScheduleView
 		if err := json.Unmarshal(bodyBytes, &dest); err != nil {
 			return nil, err
 		}

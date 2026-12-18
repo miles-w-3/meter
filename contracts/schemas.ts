@@ -219,6 +219,9 @@ export const conversationFrame = z.discriminatedUnion("type", [conversationSnaps
 export const projectInput = z.strictObject({ cwd: z.string().min(1).max(4096), name: z.string().trim().min(1).max(80) }).meta({ id: "ProjectInput" });
 export const projectRenameInput = z.strictObject({ name: z.string().trim().min(1).max(80) }).meta({ id: "ProjectRenameInput" });
 export const conduitCreate = z.strictObject({ name: z.string().trim().min(1).max(80), selection: selectionInput.optional() }).meta({ id: "ConduitCreate" });
+export const conduitRequest = z.strictObject({ requestId: opaque, content: z.string().trim().min(1).max(32000) }).meta({ id: "ConduitRequest" });
+export const conduitRequestReceipt = z.object({ conversation: opaque, submission: opaque }).meta({ id: "ConduitRequestReceipt" });
+export const conduitRequestResult = conduitRequestReceipt.extend({ status: z.string(), reason: z.string(), answer: z.string().optional() }).meta({ id: "ConduitRequestResult" });
 export const conduitAction = z.strictObject({
   projectId: z.uuid(), expected: opaque, action: z.enum(["manual", "automatic", "paused", "process", "replace"]),
 }).meta({ id: "ConduitAction" });
@@ -276,6 +279,8 @@ export const scheduleRun = z.object({
   status: z.string(), detail: z.string(), conversation: z.string(), submission: z.string(), tokens: z.int().optional(),
   text: z.string(), project: z.string(), attempts: z.int(), delivered: z.int().optional(),
 }).meta({ id: "ScheduleRun" });
+export const scheduleOutcome = scheduleRun.extend({ cursor: z.int().nonnegative(), revision: z.int(), kind: z.enum(["prompt","reminder"]), manual: z.boolean(), answer: z.string().optional() }).meta({ id: "ScheduleOutcome" });
+export const scheduleOutcomePage = z.object({ cursor: z.int().nonnegative(), events: z.array(scheduleOutcome).optional(), more: z.boolean().optional() }).meta({ id: "ScheduleOutcomePage" });
 export const scheduleView = z.object({
   daemon: z.string(), paused: z.boolean(), attention: z.boolean(), message: z.string(), items: z.array(scheduleItem),
   history: z.array(scheduleRun), more: z.boolean(), lease: z.string().optional(),

@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DatabaseSync } from 'node:sqlite';
+import { RelayRunner } from './runner.ts';
+import { TelegramState } from './state.ts';
+import { Bridge } from './bridge.ts';
+import type { MeterClient } from './meter-client.ts';
+
+test('long polling does not block stages, stage errors are isolated, and one poller stops',async()=>{
+  const abort=new AbortController(),reports:string[]=[];let polls=0,active=0,maxActive=0,stage=0;
+  const runner=new RelayRunner(async signal=>{
+    polls++;active++;maxActive=Math.max(maxActive,active);
+    await new Promise<void>(resolve=>signal.addEventListener('abort',()=>resolve(),{once:true}));active--;return 0;
+  },[async()=>{throw new Error('one binding');},async()=>{stage++;abort.abort();}],x=>reports.push(x),1);
+  await runner.run(abort.signal);
+  assert.equal(polls,1);assert.equal(maxActive,1);assert.equal(active,0);assert.equal(stage,1);assert.deepEqual(reports,['stage 1']);
+});
+
+test('shutdown waits for a processing operation already in flight',async()=>{
+  const abort=new AbortController();let release!:()=>void,started!:()=>void;
+  const gate=new Promise<void>(r=>release=r),entered=new Promise<void>(r=>started=r);let finished=false;
+  const runner=new RelayRunner(async signal=>{await new Promise<void>(r=>signal.addEventListener('abort',()=>r(),{once:true}));return 0;},[async()=>{started();await gate;finished=true;}],()=>{},1);
+  const running=runner.run(abort.signal);await entered;abort.abort();await Promise.resolve();assert.equal(finished,false);
+  release();await running;assert.equal(finished,true);
+});
+
+test('one failed Conduit does not block another or reorder its own queued inputs',async()=>{
+  const db=new DatabaseSync(':memory:');
+  try {
+    const s=new TelegramState(db),a=s.bind('bot','chat','21','a'),b=s.bind('bot','chat','22','b');
+    const p='10000000-0000-4000-8000-000000000001',q='10000000-0000-4000-8000-000000000002';
+    s.linkProject(a,p,0);s.linkProject(b,q,0);s.accept('bot','chat','21',1,'first');s.accept('bot','chat','21',2,'second');s.accept('bot','chat','22',3,'other');
+    const sent:string[]=[];const meter={resolveConduit:async(project:string)=>{if(project===p)throw new Error('unavailable');return '1';},submitRequest:async(_p:string,key:string)=>{sent.push(key);return {};},requestResult:async()=>({status:'done',reason:'',answer:'ok'})} as unknown as MeterClient;
+    await assert.rejects(new Bridge(s,meter,'bot').dispatchOnce(),/dispatches failed/);
+    assert.deepEqual(sent,['client/bot/3']);assert.deepEqual(s.work('bot').map(r=>r.update_id),[1,2]);
+  } finally {db.close();}
+});

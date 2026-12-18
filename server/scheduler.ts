@@ -22,6 +22,7 @@ type Host = {
   now?: () => number;
 };
 export class ScheduleError extends Error {}
+export class ScheduleCursorExpired extends ScheduleError {}
 const missing = () => new ScheduleError("Schedule or target unavailable");
 const integer = (name: string, fallback: number) => {
   const value = Number(process.env[name]);
@@ -47,7 +48,14 @@ export function scheduler(host: Host) {
     CREATE TABLE IF NOT EXISTS schedule_delivery(id TEXT PRIMARY KEY, lease TEXT, expires INTEGER, delivered INTEGER);
     CREATE TABLE IF NOT EXISTS schedule_settings(id INTEGER PRIMARY KEY, paused INTEGER);
     CREATE TABLE IF NOT EXISTS schedule_commands(id TEXT PRIMARY KEY, result TEXT, created INTEGER);
+    CREATE TABLE IF NOT EXISTS schedule_outcomes(seq INTEGER PRIMARY KEY AUTOINCREMENT, occurrence TEXT UNIQUE NOT NULL, target TEXT NOT NULL, body TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS schedule_outcome_target ON schedule_outcomes(target,seq);
+    CREATE TABLE IF NOT EXISTS schedule_outcome_floor(target TEXT PRIMARY KEY, seq INTEGER NOT NULL);
   `);
+
+  // Older outcomes copied entire run bodies. A live run is authoritative;
+  // retain orphaned legacy rows until cleanup can record their cursor floor.
+  db.exec("UPDATE schedule_outcomes SET body='' WHERE body<>'' AND EXISTS (SELECT 1 FROM schedule_runs r WHERE r.id=schedule_outcomes.occurrence)");
 
   function atomic<T>(fn: () => T): T {
     db.exec("BEGIN IMMEDIATE");
@@ -124,6 +132,7 @@ export function scheduler(host: Host) {
       else if (!t.next) t.state = "finished";
     }
     store(r); save(t);
+    db.prepare("INSERT OR IGNORE INTO schedule_outcomes(occurrence,target,body) VALUES(?,?,'')").run(r.id,t.target);
   }
   function cancelClaim(t: Task) {
     const r = active(t.id);
@@ -209,6 +218,15 @@ export function scheduler(host: Host) {
     const time = now();
     if (time >= cleanup) {
       atomic(() => {
+        // Persist each target's high-water mark before pruning, so a reader
+        // can distinguish an empty page from missed retained history.
+        db.prepare(`INSERT INTO schedule_outcome_floor(target,seq)
+          SELECT o.target,MAX(o.seq) FROM schedule_outcomes o LEFT JOIN schedule_runs r ON r.id=o.occurrence
+          WHERE r.id IS NULL OR (r.active=0 AND r.started<?) GROUP BY o.target
+          ON CONFLICT(target) DO UPDATE SET seq=MAX(seq,excluded.seq)`).run(time-historyAge);
+        db.prepare(`DELETE FROM schedule_outcomes WHERE occurrence IN (
+          SELECT o.occurrence FROM schedule_outcomes o LEFT JOIN schedule_runs r ON r.id=o.occurrence
+          WHERE r.id IS NULL OR (r.active=0 AND r.started<?))`).run(time-historyAge);
         db.prepare("DELETE FROM schedule_runs WHERE active=0 AND started<?").run(time-historyAge);
         db.exec("DELETE FROM schedule_delivery WHERE id NOT IN (SELECT id FROM schedule_runs)");
         db.prepare("DELETE FROM schedule_commands WHERE created<?").run(time-historyAge);
@@ -418,6 +436,34 @@ export function scheduler(host: Host) {
     }, retry ? 5000 : Math.max(10,Math.min(delay,due ? Number(due)-now() : delay)));
     timer.unref();
   }
-  return { command, closing, tick, async start() { await host.gate(tick); arm(); },
+  async function outcomes(conduit: string, after: number) {
+    if (!Number.isSafeInteger(after) || after < 0) throw new ScheduleError("Invalid outcome cursor");
+    const target="conduit/"+conduit;
+    const floor=Number(db.prepare("SELECT seq FROM schedule_outcome_floor WHERE target=?").get(target)?.seq ?? 0);
+    if (after<floor) throw new ScheduleCursorExpired("Schedule outcome cursor expired; review missed outcomes before resetting to the current head");
+    const rows = db.prepare(`SELECT o.seq,r.body FROM schedule_outcomes o JOIN schedule_runs r ON r.id=o.occurrence
+      WHERE o.target=? AND o.seq>? ORDER BY o.seq LIMIT 101`).all(target,after);
+    const events = [];
+    for (const row of rows.slice(0,100)) {
+      const run = JSON.parse(String(row.body)) as Run;
+      let answer: string | undefined;
+      if (run.status === "completed" && run.submission) {
+        const submission = await storage.submission(Number(run.submission) as SubmissionId,context);
+        if (!submission || String(submission.conversationId) !== run.conversation || !submission.answer) throw new Error("Schedule outcome answer unavailable");
+        const entry = await storage.entry(submission.answer,context);
+        if (!entry) throw new Error("Schedule outcome answer unavailable");
+        answer = (entry.entry.model ?? []).flatMap(m => m.role !== "assistant" ? [] : typeof m.content === "string" ? [m.content] : m.content.flatMap(b => b.type === "text" ? [b.text] : [])).join("\n");
+      }
+      events.push({ cursor: Number(row.seq), ...run, ...(answer === undefined ? {} : { answer }) });
+    }
+    return { events, more: rows.length > 100, cursor: events.at(-1)?.cursor ?? after };
+  }
+  function outcomeHead(conduit: string) {
+    const target="conduit/"+conduit;
+    const head=Number(db.prepare("SELECT COALESCE(MAX(seq),0) AS head FROM schedule_outcomes WHERE target=?").get(target)?.head ?? 0);
+    const floor=Number(db.prepare("SELECT seq FROM schedule_outcome_floor WHERE target=?").get(target)?.seq ?? 0);
+    return Math.max(head,floor);
+  }
+  return { command, closing, tick, outcomes, outcomeHead, async start() { await host.gate(tick); arm(); },
     stop() { stopped = true; clearTimeout(timer); } };
 }

@@ -1,4 +1,6 @@
 import { codeMode } from "./code-mode.ts";
+import { admitWithReceipt, RequestConflict } from "./admission.ts";
+export { RequestConflict } from "./admission.ts";
 import type { Extension, ConversationInit } from "@earendil-works/pi-durable";
 import { results as backgroundResults } from "./background-queue.ts";
 import { mermaidCatalogTool } from "./tools/mermaid-catalog.ts";
@@ -292,8 +294,6 @@ export async function openHarness(db: string, provider: Provider, webSearch?: We
   return { harness, storage, models, plugins, refreshTools, setClaudeEnabled, closeClaude: () => claude.close(), model: modelId ? { provider: useOpenAI ? providerId : "faux", modelId } : undefined };
 }
 
-export class RequestConflict extends Error {}
-
 const receipts = defineDocFamily({
   kind: "workspace.admission", scope: "conversation", family: true, version: 1,
   history: "latest", fork: "initial",
@@ -307,24 +307,20 @@ export async function admit(conversation: Conversation, input: z.infer<typeof su
   )).digest("hex");
   return conversation.commit(async (tx) => {
     const receipt = await tx.doc(receipts, conversation.id, input.requestId, input.requestId);
-    if (receipt.submissionId) {
-      if (receipt.fingerprint !== fingerprint) throw new RequestConflict("Request ID already used with different input");
-      return receipt.submissionId;
-    }
-    await validate?.();
-    await onAdmit?.(tx, conversation.id);
-    const submission = await conversation.submit(tx, {
-      type: "input", requestId: input.requestId,
-      content: input.images?.length
-        ? [...(input.content.trim() ? [{ type: "text" as const, text: input.content }] : []),
-          ...input.images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }))]
-        : input.content,
-      whenBusy: input.mode === "prompt" ? "reject" : input.mode === "steer" ? "steer" : "followUp",
-      whenIdle: input.mode === "steer" ? "reject" : undefined,
-    });
-    receipt.fingerprint = fingerprint;
-    receipt.submissionId = String(submission);
-    return receipt.submissionId;
+    return admitWithReceipt(fingerprint,receipt.fingerprint,receipt.submissionId || undefined,async () => {
+      await validate?.();
+      await onAdmit?.(tx, conversation.id);
+      const submission = await conversation.submit(tx, {
+        type: "input", requestId: input.requestId,
+        content: input.images?.length
+          ? [...(input.content.trim() ? [{ type: "text" as const, text: input.content }] : []),
+            ...input.images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }))]
+          : input.content,
+        whenBusy: input.mode === "prompt" ? "reject" : input.mode === "steer" ? "steer" : "followUp",
+        whenIdle: input.mode === "steer" ? "reject" : undefined,
+      });
+      return String(submission);
+    },value=>{ receipt.fingerprint=fingerprint;receipt.submissionId=value; },"Request ID already used with different input");
   }, context);
 }
 

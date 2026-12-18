@@ -1,4 +1,4 @@
-import { scheduler, ScheduleError } from "./scheduler.ts";
+import { scheduler, ScheduleError, ScheduleCursorExpired } from "./scheduler.ts";
 import { scheduleTools } from "./schedule-tools.ts";
 import { scheduleRequest } from "../contracts/schemas.ts";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -6,7 +6,8 @@ import { type ConversationInit } from "@earendil-works/pi-durable";
 import { supervisorExtension, prompt, type Command } from "./conduit-tools.ts";
 import { activate, register, type Group } from "./conduit-state.ts";
 import { mailbox, clip } from "./conduit-mail.ts";
-import { conduitCreate, conduitAction, conduitInboxRequest } from "../contracts/schemas.ts";
+import { conduitCreate, conduitAction, conduitInboxRequest, conduitRequest } from "../contracts/schemas.ts";
+import { submitConduitRequest, conduitRequestResult } from "./conduit-requests.ts";
 import { UtilityTitles } from "./utility.ts";
 import { utilitySettings } from "../contracts/schemas.ts";
 import { claudeProviderId, claudeSessionsBusy } from "./claude-code/session-guard.ts";
@@ -19,7 +20,6 @@ import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, readFile, realpath, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
-import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -43,13 +43,12 @@ import { InvalidLayout, LayoutConflict, ProjectNameConflict, Workspaces } from "
 import { allocateConduitDirectory } from "./conduit-directory.ts";
 import { BackgroundJobs, type BackgroundNotice } from "./background-jobs.ts";
 import { userAgentInstructions } from "./agent-prompt.ts";
+import { meterHome } from "./paths.ts";
 
 process.umask(0o077);
 // Prefer longer prompt-cache retention when the provider supports it.
 process.env.PI_CACHE_RETENTION ??= "long";
-const configHome = process.platform === "darwin" ? join(homedir(), "Library", "Application Support") :
-  process.env.XDG_CONFIG_HOME || join(homedir(), ".config");
-const data = resolve(process.env.METER_HOME || join(configHome, "meter"));
+const data = meterHome();
 // PI_PROVIDER is only a test-mode switch. Ordinary providers are selected per conversation.
 const provider = process.env.PI_PROVIDER === "fixture" || process.env.PI_PROVIDER === "openai-smoke"
   ? process.env.PI_PROVIDER : "";
@@ -755,6 +754,33 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     const input = await parseBody(req, conduitCreate);
     return reply(res, 201, await withSessionGate(() => createSupervisor(input)));
   }
+  const conduitOutcomes = url.pathname.match(/^\/v1\/conduits\/([a-f0-9-]+)\/schedule-outcomes$/);
+  if (conduitOutcomes && req.method === "GET") {
+    const g = group(conduitOutcomes[1]);
+    if (url.searchParams.get("head") === "1") return reply(res, 200, { cursor: schedules.outcomeHead(g.id) });
+    const raw = url.searchParams.get("after") ?? "0";
+    if (!/^(0|[1-9][0-9]*)$/.test(raw) || !Number.isSafeInteger(Number(raw))) throw new Problem(400, "invalid_cursor", "Invalid outcome cursor");
+    return reply(res, 200, await schedules.outcomes(g.id,Number(raw)));
+  }
+  const conduitRequests = url.pathname.match(/^\/v1\/conduits\/([a-f0-9-]+)\/requests$/);
+  if (conduitRequests && req.method === "POST") {
+    const input = await parseBody(req, conduitRequest);
+    const result = await withSessionGate(async () => {
+      const g = group(conduitRequests[1]);
+      const c = await conversationFor(g.lineage.at(-1)!.conversation);
+      const agent = await c.agent(context);
+      return submitConduitRequest(c, g.id, input.requestId, input.content, async () => checkModel(agent.model));
+    });
+    return reply(res, 202, result);
+  }
+  if (conduitRequests && req.method === "GET") {
+    const request = url.searchParams.get("requestId");
+    if (!request || request.length > 160) throw new Problem(400, "invalid_request", "A request ID is required");
+    const g = group(conduitRequests[1]);
+    const result = await conduitRequestResult(harness,storage,g.id,request);
+    if (!result) throw new Problem(404, "not_found", "Request not found");
+    return reply(res, 200, result);
+  }
   const conduit = url.pathname.match(/^\/v1\/conduits\/([a-f0-9-]+)$/);
   if (conduit && req.method === "GET") return reply(res, 200, projectView(conduit[1]));
   if (url.pathname === "/v1/conduits" && req.method === "PUT") {
@@ -1118,6 +1144,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
 const server = createServer({ requestTimeout: 7000 }, (req, res) => {
   void route(req, res).catch((error: unknown) => {
     const known = error instanceof Problem ? error :
+      error instanceof ScheduleCursorExpired ? new Problem(409, "schedule_cursor_expired", error.message) :
       error instanceof ScheduleError ? new Problem(409, error.message.startsWith("Last pane ·") ? "schedule_close" : "schedule_conflict", error.message) :
       error instanceof ProjectNameConflict ? new Problem(409, "project_name_exists", error.message) :
       error instanceof LayoutConflict ? new Problem(409, "layout_conflict", error.message) :

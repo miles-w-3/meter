@@ -36,7 +36,7 @@ async function fixture() {
     resolve: async id => (await harness.conversation(Number(id) as typeof c.id,context))!,
     validate: async () => {if(fail) throw new Error("Missing model");} });
   s.stop(); // tests drive ticks explicitly
-  return {s,ws,c,target,create,advance:(ms:number)=>{clock+=ms;},fail:()=>{fail=true;},
+  return {s,ws,c,target,create,harness,storage,advance:(ms:number)=>{clock+=ms;},fail:()=>{fail=true;},
     close:async()=>{await harness.close(context);ws.db.close();await rm(dir,{recursive:true,force:true});} };
 }
 test("72 missed intervals do not backfill, reminders survive and stale prompts expire",async()=>{
@@ -112,4 +112,67 @@ test("previewing an edit preserves a pending run and scheduled inputs cannot mul
     await s.tick();
     assert.equal((await s.command({action:"list"})).items[0].state,"finished");
   } finally { await close(); }
+});
+
+test("conduit outcome cursors are non-destructive and exclude other targets",async()=>{
+  const {s,ws,target,close}=await fixture();
+  try {
+    const project=String(ws.register("/outcomes","outcomes")!.id), id=randomUUID();
+    ws.groups=[{id,project,tab:randomUUID(),pane:randomUUID(),lineage:[{conversation:target,activated:0,reason:"create"}],workers:[],provisional:[]}];
+    const [item]=(await s.command({action:"create",target,spec:{...spec,kind:"reminder",text:"remember"}})).items;
+    await s.command({action:"run",id:item.id,revision:item.revision,confirm:true});
+    await s.tick();
+    const one=await s.outcomes(id,0), again=await s.outcomes(id,0);
+    assert.equal(one.events.length,1); assert.equal(one.events[0].status,"recorded");
+    assert.equal(one.events[0].text,"remember"); assert.deepEqual(one,again);
+    assert.equal((await s.outcomes(id,one.cursor)).events.length,0);
+    assert.equal((await s.outcomes(randomUUID(),0)).events.length,0);
+    assert.equal(s.outcomeHead(id),one.cursor);
+    assert.equal((await s.command({action:"poll"})).history.length,1);
+  } finally {await close();}
+});
+
+test("completed prompt outcomes expose only final assistant text and never worker-target outcomes",async()=>{
+  const {s,ws,target,c,create,close}=await fixture();
+  try {
+    const project=String(ws.register("/outcome-prompt","prompt")!.id), id=randomUUID(), worker=await create();
+    ws.groups=[{id,project,tab:randomUUID(),pane:randomUUID(),lineage:[{conversation:target,activated:0,reason:"create"}],workers:[{id:String(worker.id)}],provisional:[]}];
+    ws.associate(String(worker.id),project);
+    for(const dest of [target,String(worker.id)]) {
+      const [item]=(await s.command({action:"create",target:dest,spec})).items;
+      await s.command({action:"run",id:item.id,revision:item.revision,confirm:true});
+    }
+    await s.tick(); await Promise.all([c.waitForIdle(context),worker.waitForIdle(context)]); await s.tick();
+    const page=await s.outcomes(id,0);
+    assert.equal(page.events.length,1); assert.equal(page.events[0].status,"completed");
+    assert.ok(page.events[0].answer); assert.equal(page.events[0].conversation,target);
+  } finally {await close();}
+});
+
+test("outcome payloads use run history, migrate old copies, and report expired cursors",async()=>{
+  const {s,ws,c,target,harness,storage,advance,close}=await fixture();
+  try {
+    const project=String(ws.register('/retention','retention')!.id),id=randomUUID();
+    ws.groups=[{id,project,tab:randomUUID(),pane:randomUUID(),lineage:[{conversation:target,activated:0,reason:'create'}],workers:[],provisional:[]}];
+    const [item]=(await s.command({action:'create',target,spec:{...spec,kind:'reminder'}})).items;
+    await s.command({action:'run',id:item.id,revision:item.revision,confirm:true});await s.tick();
+    const page=await s.outcomes(id,0);assert.equal(page.events.length,1);
+    assert.equal(ws.db.prepare('SELECT body FROM schedule_outcomes').get()?.body,'');
+    ws.db.exec('UPDATE schedule_outcomes SET body=(SELECT body FROM schedule_runs WHERE id=occurrence)');
+    const other=scheduler({workspaces:ws,harness,storage,daemon:'test',gate:fn=>fn(),resolve:async()=>c,validate:async()=>{}});other.stop();
+    assert.equal(ws.db.prepare('SELECT body FROM schedule_outcomes').get()?.body,'');
+    assert.equal((await s.outcomes(id,0)).events[0].id,page.events[0].id);
+    // Other targets may have interleaved sequence numbers; pruning one must
+    // neither consume nor expire another target's retained outcomes.
+    const otherId=randomUUID(),otherRun={...page.events[0],id:randomUUID(),started:Date.parse('2027-03-31T00:00Z')};
+    ws.db.prepare('INSERT INTO schedule_runs VALUES(?,?,?,?,?)').run(otherRun.id,otherRun.schedule,otherRun.started,0,JSON.stringify(otherRun));
+    ws.db.prepare("INSERT INTO schedule_outcomes(occurrence,target,body) VALUES(?,?,'')").run(otherRun.id,'conduit/'+otherId);
+    advance(91*86400000);await s.tick();
+    assert.equal(ws.db.prepare('SELECT count(*) AS n FROM schedule_outcomes').get()?.n,1);
+    assert.equal((await s.outcomes(otherId,0)).events[0].id,otherRun.id);
+    await assert.rejects(s.outcomes(id,0),/cursor expired/);
+    assert.equal(s.outcomeHead(id),page.cursor);
+    assert.deepEqual((await s.outcomes(id,page.cursor)).events,[]);
+    assert.deepEqual((await s.outcomes(randomUUID(),0)).events,[]);
+  } finally {await close();}
 });

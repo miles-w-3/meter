@@ -5111,6 +5111,13 @@
             "minLength": 1,
             "maxLength": 80
           },
+          "supervision": {
+            "type": "string",
+            "enum": [
+              "manual",
+              "automatic"
+            ]
+          },
           "selection": {
             "$ref": "#/components/schemas/SelectionInput"
           }
@@ -5209,7 +5216,6 @@
             "enum": [
               "manual",
               "automatic",
-              "paused",
               "process",
               "replace"
             ]

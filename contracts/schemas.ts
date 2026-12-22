@@ -218,12 +218,12 @@ export const conversationUpdate = z.object({
 export const conversationFrame = z.discriminatedUnion("type", [conversationSnapshot, conversationUpdate]).meta({ id: "ConversationFrame" });
 export const projectInput = z.strictObject({ cwd: z.string().min(1).max(4096), name: z.string().trim().min(1).max(80) }).meta({ id: "ProjectInput" });
 export const projectRenameInput = z.strictObject({ name: z.string().trim().min(1).max(80) }).meta({ id: "ProjectRenameInput" });
-export const conduitCreate = z.strictObject({ name: z.string().trim().min(1).max(80), selection: selectionInput.optional() }).meta({ id: "ConduitCreate" });
+export const conduitCreate = z.strictObject({ name: z.string().trim().min(1).max(80), supervision: z.enum(["manual", "automatic"]).optional(), selection: selectionInput.optional() }).meta({ id: "ConduitCreate" });
 export const conduitRequest = z.strictObject({ requestId: opaque, content: z.string().trim().min(1).max(32000) }).meta({ id: "ConduitRequest" });
 export const conduitRequestReceipt = z.object({ conversation: opaque, submission: opaque }).meta({ id: "ConduitRequestReceipt" });
 export const conduitRequestResult = conduitRequestReceipt.extend({ status: z.string(), reason: z.string(), answer: z.string().optional() }).meta({ id: "ConduitRequestResult" });
 export const conduitAction = z.strictObject({
-  projectId: z.uuid(), expected: opaque, action: z.enum(["manual", "automatic", "paused", "process", "replace"]),
+  projectId: z.uuid(), expected: opaque, action: z.enum(["manual", "automatic", "process", "replace"]),
 }).meta({ id: "ConduitAction" });
 export const conduitInboxRequest = z.strictObject({
   projectId: z.uuid(), expected: opaque, action: z.enum(["list", "dismiss", "process"]),

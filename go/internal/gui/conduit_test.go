@@ -11,7 +11,7 @@ import (
 
 func TestConduitPinAndSiblings(t *testing.T) {
 	project := uuid.New()
-	g := &protocol.ConduitInfo{Id: uuid.New(), Tab: uuid.New(), Pane: uuid.New(), Active: "42", Mode: "paused", Pending: 3}
+	g := &protocol.ConduitInfo{Id: uuid.New(), Tab: uuid.New(), Pane: uuid.New(), Active: "42", Mode: "manual", Pending: 3}
 	a := &app{ctx: t.Context(), loaded: true, panes: map[uuid.UUID]*pane{g.Pane: {conversation: "42", connected: true}},
 		catalog: protocol.Catalog{Projects: []protocol.Project{{Id: project.String(), Name: "Migration", Cwd: "/scratch", Conduit: g}},
 			Conversations: []protocol.Conversation{{Id: "42", Cwd: "/scratch", ProjectId: &project}}}}

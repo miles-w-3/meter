@@ -13,6 +13,7 @@ export function clip(text: string, offset = 0, limit = 12000) {
 export function mailbox(db: DatabaseSync, storage: Storage, harness: Harness) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS supervision(id TEXT PRIMARY KEY, mode TEXT DEFAULT 'manual', streak INTEGER DEFAULT 0);
+    UPDATE supervision SET mode='manual', streak=0 WHERE mode='paused';
     CREATE TABLE IF NOT EXISTS outcomes(
       event TEXT PRIMARY KEY, owner TEXT, source TEXT, kind TEXT, received INTEGER,
       evidence TEXT, body TEXT, batch TEXT, recipient TEXT, processed INTEGER);
@@ -123,7 +124,9 @@ export function mailbox(db: DatabaseSync, storage: Storage, harness: Harness) {
     const count = db.prepare("SELECT count(*) AS n FROM outcomes WHERE owner=? AND processed IS NULL").get(owner);
     return { pending: Number(count!.n), mode: String(row?.mode ?? "manual"), streak: Number(row?.streak ?? 0) };
   }
-  function set(owner: string, mode: string) {
+  const retryAfter = new Map<string, number>();
+  function set(owner: string, mode: "manual" | "automatic") {
+    retryAfter.delete(owner);
     db.prepare("INSERT OR REPLACE INTO supervision(id,mode) VALUES(?,?)").run(owner, mode);
   }
   async function reconcile(owner: string, active: string) {
@@ -134,7 +137,8 @@ export function mailbox(db: DatabaseSync, storage: Storage, harness: Harness) {
     if (receipt?.status === "done" && active === row.recipient) {
       db.prepare("UPDATE outcomes SET processed=? WHERE batch=?").run(Date.now(), row.batch);
     } else {
-      if (info(owner).mode === "automatic") set(owner, "paused");
+      // Avoid a hot retry loop without changing the selected supervision mode.
+      if (info(owner).mode === "automatic") retryAfter.set(owner, Date.now() + 60_000);
       db.prepare("UPDATE outcomes SET batch=NULL,recipient=NULL WHERE batch=?").run(row.batch);
     }
     return true;
@@ -144,7 +148,7 @@ export function mailbox(db: DatabaseSync, storage: Storage, harness: Harness) {
     const state = info(owner);
     if (!state.pending || (!manual && state.mode !== "automatic")) return false;
     if (!manual) {
-      if (state.streak >= 8) { set(owner, "paused"); return false; }
+      if ((retryAfter.get(owner) ?? 0) > Date.now()) return false;
       const ready = db.prepare("SELECT 1 FROM outcomes WHERE owner=? AND processed IS NULL AND kind!='aborted' AND received<=?").get(owner, Date.now()-750);
       if (!ready) return false;
     }
@@ -166,8 +170,7 @@ export function mailbox(db: DatabaseSync, storage: Storage, harness: Harness) {
     for (const item of items) reserve.run(batch, active, owner, String(item.event));
     try {
       await send(batch, { results: JSON.parse(JSON.stringify(items)) as JsonObject[], remaining: state.pending - items.length });
-      if (!manual) db.prepare(`UPDATE supervision SET streak=streak+1,
-        mode=CASE WHEN streak>=7 THEN 'paused' ELSE mode END WHERE id=?`).run(owner);
+      if (!manual) db.prepare("UPDATE supervision SET streak=streak+1 WHERE id=?").run(owner);
       return true;
     } catch (error) {
       await reconcile(owner, active);

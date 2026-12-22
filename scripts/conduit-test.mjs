@@ -67,7 +67,7 @@ try {
   assert.equal(JSON.parse((await call(active, "session_create", headlessArgs)).text).id, headless.id);
   assert.equal((await request("/v1/workspaces/test")).tabs.length, 1);
   await assert.rejects(request("/v1/workspaces/test", "PUT", { revision: 1, tabs: [] }), /pinned/);
-  await control("paused");
+  await assert.rejects(control("paused"), /400/);
   const args = { requestId: "one", cwd: home, model: { provider: "faux", modelId: "faux-1" }, thinkingLevel: "off" };
   const created = await call(active, "session_create", args);
   assert.equal(created.toolSucceeded, true, created.text);
@@ -98,13 +98,12 @@ try {
   assert.equal(listed.events[0].source, worker);
   await assert.rejects(inbox("dismiss", [listed.events[0].event], { projectId: randomUUID() }), /409/);
   await assert.rejects(inbox("dismiss", [listed.events[0].event], { expected: "999999" }), /409/);
-  await assert.rejects(inbox("process", [listed.events[0].event]), /manual mode/);
   await assert.rejects(inbox("dismiss", ["foreign"]), /stale/);
   assert.equal((await inbox("list")).pending, 1);
   await writeFile(join(project.cwd, "BRIEF.md"), "Review");
   await stop();
   await start();
-  assert.equal((await view()).mode, "paused");
+  assert.equal((await view()).mode, "manual");
   assert.equal((await view()).pending, 1);
   assert.equal((await entries(worker)).filter(e => e.kind === "pi.user").length, 1);
   await control("process");
@@ -171,7 +170,7 @@ try {
   await send(worker, "Review again");
   await until(() => entries(next.active), rows => rows.some(e => e.kind === "meter.conduit.outcomes" && JSON.parse(e.text).results.some(r => r.source === worker)), "automatic wake");
   await until(view, c => !c.pending, "automatic ack");
-  await control("paused", next.active);
+  await control("manual", next.active);
   await send(second.id, "fixture:background-collect");
   await until(view, c => c.pending >= 2, "background exit and worker answer");
   const outcomes = JSON.parse((await call(next.active, "conduit_mailbox")).text).events;

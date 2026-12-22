@@ -31,7 +31,7 @@ test("interrupted batches are recoverable and a later arrival needs its own ackn
     assert.ok(await abortTarget(harness, c, String(live!.run!.taskId)));
     await c.waitForIdle(context);
     await m.reconcile("owner", active);
-    assert.equal(m.info("owner").mode, "paused");
+    assert.equal(m.info("owner").mode, "automatic");
     assert.equal(m.info("owner").pending, 1);
     await m.deliver("owner", active, true, (requestId, data) => admitNotification(c, requestId, conduitNotification(data)));
     const second = randomUUID();
@@ -90,4 +90,24 @@ test("bulk dismissal retains outcomes and is atomic for stale selections", async
     assert.equal(m.info("owner").pending, 0);
     assert.equal(db.prepare("SELECT count(*) AS n FROM outcomes WHERE body='retained'").get()!.n, 2);
   } finally { await harness.close(context); db.close(); await rm(cwd, { recursive: true, force: true }); }
+});
+
+test('automatic supervision stays enabled beyond eight deliveries and legacy paused becomes manual', async () => {
+  const db = new DatabaseSync(':memory:');
+  const cwd = await mkdtemp(join(tmpdir(), 'meter-auto-'));
+  const { harness, storage } = await openHarness(join(cwd, 'pi.db'), 'fixture');
+  try {
+    const m = mailbox(db, storage, harness);
+    db.exec("INSERT INTO supervision VALUES('legacy','paused',8)");
+    assert.equal(mailbox(db, storage, harness).info('legacy').mode, 'manual');
+    m.set('owner', 'automatic');
+    for (let i=0; i<10; i++) {
+      m.job('owner', {id:randomUUID(), label:'Test', conversationId:'9', cwd, command:'true', startedAt:1, endedAt:2, status:'exited', mode:'exit', output:'ok', events:0, droppedEvents:0});
+      db.exec('UPDATE outcomes SET received=0');
+      assert.equal(await m.deliver('owner', '1', false, async batch => {
+        db.prepare('UPDATE outcomes SET processed=1 WHERE batch=?').run(batch);
+      }), true);
+    }
+    assert.equal(m.info('owner').mode, 'automatic');
+  } finally { await harness.close(context); db.close(); await rm(cwd, {recursive:true,force:true}); }
 });

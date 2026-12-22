@@ -110,7 +110,7 @@ func (a *app) conduitBar(c *ui.Context, p protocol.Project, running bool) {
 			a.changeConduit(p, "process")
 		}
 		ui.MenuButton(c, "Mode · "+g.Mode, func(m *ui.Menu) {
-			for _, item := range []struct{ label, mode string }{{"Manual", "manual"}, {"Automatic", "automatic"}, {"Paused", "paused"}} {
+			for _, item := range []struct{ label, mode string }{{"Manual", "manual"}, {"Automatic", "automatic"}} {
 				if m.Item(item.label).Disabled(a.busy()).Chosen() {
 					a.changeConduit(p, item.mode)
 				}

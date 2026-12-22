@@ -364,6 +364,7 @@ async function createSupervisor(input: z.infer<typeof conduitCreate>, previous?:
   await projectBindings();
   return projectView(project);
 }
+  if (!previous && input.supervision === "automatic") mail.set(projectView(project).conduit!.id, "automatic");
 
 async function state(id: string) {
   const c = await conversationFor(id);

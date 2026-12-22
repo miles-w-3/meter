@@ -41,7 +41,6 @@ func (e AuthMethodType) Valid() bool {
 const (
 	ConduitActionActionAutomatic ConduitActionAction = "automatic"
 	ConduitActionActionManual    ConduitActionAction = "manual"
-	ConduitActionActionPaused    ConduitActionAction = "paused"
 	ConduitActionActionProcess   ConduitActionAction = "process"
 	ConduitActionActionReplace   ConduitActionAction = "replace"
 )
@@ -53,11 +52,27 @@ func (e ConduitActionAction) Valid() bool {
 		return true
 	case ConduitActionActionManual:
 		return true
-	case ConduitActionActionPaused:
-		return true
 	case ConduitActionActionProcess:
 		return true
 	case ConduitActionActionReplace:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ConduitCreateSupervision.
+const (
+	ConduitCreateSupervisionAutomatic ConduitCreateSupervision = "automatic"
+	ConduitCreateSupervisionManual    ConduitCreateSupervision = "manual"
+)
+
+// Valid indicates whether the value is a known member of the ConduitCreateSupervision enum.
+func (e ConduitCreateSupervision) Valid() bool {
+	switch e {
+	case ConduitCreateSupervisionAutomatic:
+		return true
+	case ConduitCreateSupervisionManual:
 		return true
 	default:
 		return false
@@ -944,9 +959,13 @@ type ConduitActionAction string
 
 // ConduitCreate defines model for ConduitCreate.
 type ConduitCreate struct {
-	Name      string          `json:"name"`
-	Selection *SelectionInput `json:"selection,omitempty"`
+	Name        string                    `json:"name"`
+	Selection   *SelectionInput           `json:"selection,omitempty"`
+	Supervision *ConduitCreateSupervision `json:"supervision,omitempty"`
 }
+
+// ConduitCreateSupervision defines model for ConduitCreate.Supervision.
+type ConduitCreateSupervision string
 
 // ConduitInbox defines model for ConduitInbox.
 type ConduitInbox struct {

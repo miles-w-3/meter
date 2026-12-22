@@ -23,7 +23,7 @@ export class Controls {
           if (options.length>=40) break;
           try {
             const preview=await this.meter.previewConduit(a.project,a.conduit);
-            const token=this.state.issueConnectButton(this.bot,control.chat,a.project,a.conduit);
+            const token=this.state.issueConnectButton(this.bot,control.chat,a.project,a.conduit,control.thread);
             if (!token) continue;
             const name=preview.name.replace(/[\r\n\u0000-\u001f]/g," ").slice(0,60);
             options.push({label:name,token});
@@ -43,7 +43,7 @@ export class Controls {
         }
         text = "";
       } else {
-        text = "Use /connect to select a Meter Conduit and /list to see connected topics. In a topic, /disconnect retains it and /remove deletes it after confirmation. Meter data is retained.";
+        text = "Use /new NAME to create a Meter Conduit and topic, or /connect to select a Meter Conduit and /list to see connected topics. In a topic, /model chooses a configured model and thinking level, /status shows work, /context shows estimated context, /workers and /queue list pages, /stop targets the current run, and /replace asks to replace an idle supervisor; /disconnect retains it and /remove deletes it after confirmation. Meter data is retained. Use /send in a topic for explicit file-export instructions. Telegram voice transcription is disabled; send text instead.";
       }
       if (listing) {
         const lines = listing.filter(b => this.state.isActive(b.id,b.revision)).map(b => b.line);
@@ -51,7 +51,8 @@ export class Controls {
       }
       if (!this.state.claimControl(this.bot,control.update_id)) continue;
       try {
-        if (options?.length) await this.telegram.sendRootOptions(control.chat,text,options);
+        if (options?.length) await this.telegram.sendRootOptions(control.chat,text,options,control.thread ?? undefined);
+        else if (control.thread) await this.telegram.sendMessage(control.chat,control.thread,text);
         else await this.telegram.sendRoot(control.chat,text);
         this.state.finishControl(this.bot,control.update_id,"sent");
       } catch (error) {

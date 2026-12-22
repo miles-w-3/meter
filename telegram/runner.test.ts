@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { RelayRunner } from './runner.ts';
 import { TelegramState } from './state.ts';
 import { Bridge } from './bridge.ts';
-import type { MeterClient } from './meter-client.ts';
+import { MeterApiError, type MeterClient } from './meter-client.ts';
 
 test('long polling does not block stages, stage errors are isolated, and one poller stops',async()=>{
   const abort=new AbortController(),reports:string[]=[];let polls=0,active=0,maxActive=0,stage=0;
@@ -33,5 +33,22 @@ test('one failed Conduit does not block another or reorder its own queued inputs
     const sent:string[]=[];const meter={resolveConduit:async(project:string)=>{if(project===p)throw new Error('unavailable');return '1';},submitRequest:async(_p:string,key:string)=>{sent.push(key);return {};},requestResult:async()=>({status:'done',reason:'',answer:'ok'})} as unknown as MeterClient;
     await assert.rejects(new Bridge(s,meter,'bot').dispatchOnce(),/dispatches failed/);
     assert.deepEqual(sent,['client/bot/3']);assert.deepEqual(s.work('bot').map(r=>r.update_id),[1,2]);
+    // On recovery a permanently invalid first turn must not block the next one.
+    const recovered={...meter,resolveConduit:async()=> '1',submitRequest:async (_p:string,key:string)=>{
+      if(key==='client/bot/1') throw new MeterApiError(400,'invalid_request');
+      sent.push(key);
+    }};
+    await new Bridge(s,recovered as unknown as MeterClient,'bot').dispatchOnce();
+    assert.deepEqual(sent,['client/bot/3','client/bot/2']);
+    assert.equal(s.work('bot').length,0);
   } finally {db.close();}
+});
+
+test('dispatch failure provides one durable actionable notice without duplicating a retry',async()=>{
+  const db=new DatabaseSync(':memory:');try {
+    const s=new TelegramState(db),binding=s.bind('11','12','21','conduit');s.linkProject(binding,'10000000-0000-4000-8000-000000000001',0);s.accept('11','12','21',1,'hello');
+    const meter={resolveConduit:async()=>{throw new Error('private transport details');}} as unknown as MeterClient;
+    const bridge=new Bridge(s,meter,'11');await assert.rejects(bridge.dispatchOnce());await assert.rejects(bridge.dispatchOnce());
+    const rows=db.prepare('SELECT text FROM telegram_outbox').all();assert.equal(rows.length,1);assert.match(String(rows[0].text),/retry safely/);assert.doesNotMatch(String(rows[0].text),/private transport/);assert.equal(s.work('11').length,1);
+  }finally{db.close();}
 });

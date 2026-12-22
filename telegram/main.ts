@@ -1,3 +1,4 @@
+import { Drafts } from "./draft.ts";
 import { DatabaseSync } from "node:sqlite";
 import { lstat, mkdir, readFile } from "node:fs/promises";
 import { isAbsolute, join } from "node:path";
@@ -10,6 +11,10 @@ import { MeterClient } from "./meter-client.ts";
 import { Bridge } from "./bridge.ts";
 import { Relay, TelegramHttp } from "./relay.ts";
 import { RelayRunner } from "./runner.ts";
+import { RuntimeControls } from "./runtime-controls.ts";
+import { ModelControls } from "./model-controls.ts";
+import { openExportReader } from "./export-reader.ts";
+import { Exports } from "./exports.ts";
 import { Controls } from "./controls.ts";
 import { MobileActions } from "./mobile-actions.ts";
 import { Provisioner, resumeKnownProvision } from "./provision.ts";
@@ -24,7 +29,7 @@ if (!info.isDirectory() || info.isSymbolicLink() || info.uid !== process.getuid?
 const [command,...args] = process.argv.slice(2);
 // A running relay owns this separate singleton lock. Revocation deliberately
 // does not acquire it: SQLite serializes the short transport-state transaction.
-const lock = ["revoke","provision-status","cancel-provision"].includes(command) ? undefined : new DatabaseSync(join(home,"relay-lock.sqlite"));
+const lock = ["revoke","provision-status","creation-status","replacement-status","cancel-provision"].includes(command) ? undefined : new DatabaseSync(join(home,"relay-lock.sqlite"));
 lock?.exec("BEGIN EXCLUSIVE");
 const db = new DatabaseSync(join(home,"relay.sqlite"));
 db.exec("PRAGMA busy_timeout=5000");
@@ -66,6 +71,16 @@ try {
   } else if (command === "provision-status") {
     if (args.length) throw new Error("provision-status takes no arguments");
     console.log(JSON.stringify(state.provisions(),null,2));
+  } else if (command === "creation-status") {
+    if(args.length) throw new Error('creation-status takes no arguments');
+    console.log(JSON.stringify(state.creationJobs(),null,2));
+  } else if (command === "resolve-creation") {
+    const [bot,kind,id,extra,confirmation]=args;
+    if(!/^[1-9][0-9]*$/.test(bot ?? '') || (kind!=='new' && kind!=='manual') || !/^(0|[1-9][0-9]*)$/.test(id ?? '') || !Number.isSafeInteger(Number(id))) throw new Error('Invalid creation review identity');
+    const chat=kind==='manual' ? id : undefined, target=kind==='manual' ? extra : id, confirm=kind==='manual' ? confirmation : extra;
+    if((kind==='manual' ? args.length!==5 : args.length!==4) || !(kind==='manual' ? /^[1-9][0-9]*$/ : /^(0|[1-9][0-9]*)$/).test(target??'') || !Number.isSafeInteger(Number(target)) || confirm!=='--confirm-no-in-flight-and-reviewed') throw new Error('With relay stopped, independently verify no create is in flight and inspect Meter and Telegram; provide bot new UPDATE or bot manual CHAT THREAD and --confirm-no-in-flight-and-reviewed');
+    if(!state.resolveCreation(bot,kind,target!,chat)) throw new Error('Uncertain creation not found');
+    console.log('Review recorded. No creation or binding was retried.');
   } else if (command === "cancel-provision") {
     if (args.length !== 1 || !/^[0-9a-f-]{36}$/i.test(args[0])) throw new Error("cancel-provision requires a provision ID");
     if (!state.cancelProvision(args[0])) throw new Error("Provision cannot be cancelled");
@@ -85,6 +100,16 @@ try {
     if (args.length !== 2 || !/^[0-9a-f-]{36}$/i.test(id) || confirmation !== "--confirm-no-remote-topic") throw new Error("Only after verifying no topic exists, supply provision ID and --confirm-no-remote-topic");
     if (!state.abandonProvision(id)) throw new Error("Provision cannot be abandoned");
     console.log("Provision abandoned; its audit record remains");
+  } else if (command === "replacement-status") {
+    if(args.length) throw new Error('replacement-status takes no arguments');
+    console.log(JSON.stringify(state.replacementStatus(),null,2));
+  } else if (command === "resolve-replacement") {
+    const [bot,update,confirmation]=args;
+    if(args.length!==3 || !/^[1-9][0-9]*$/.test(bot) || !/^(0|[1-9][0-9]*)$/.test(update) || !Number.isSafeInteger(Number(update)) || confirmation!=='--confirm-no-in-flight-and-reviewed') throw new Error('With relay stopped, independently verify no replacement is in flight and inspect Meter; supply bot update ID and --confirm-no-in-flight-and-reviewed');
+    const row=state.replacementForReview(bot,Number(update));if(!row) throw new Error('Uncertain replacement not found');
+    const active=await new MeterClient(socket).resolveConduit(row.project,row.conduit);
+    if(!state.resolveReplacement(bot,Number(update))) throw new Error('Replacement changed during review');
+    console.log(`Review recorded; active supervisor ${active}. Rejected messages must be resent explicitly.`);
   } else if (command === "resume-provision") {
     const [bot,id] = args;
     if (args.length !== 2 || !/^[1-9][0-9]*$/.test(bot) || !/^[0-9a-f-]{36}$/i.test(id)) throw new Error("resume-provision requires bot and provision IDs");
@@ -109,9 +134,14 @@ try {
     const bot=String(me.id);
     const relay = new Relay(bot,state.store(),telegram);
     const meter = new MeterClient(socket);
-    const bridge = new Bridge(state,meter,bot);
+    const bridge = new Bridge(state,meter,bot,new Drafts(state,bot,telegram),telegram);
     const controls = new Controls(state,meter,telegram,bot);
     const actions = new MobileActions(state,telegram,bot,meter);
+    const runtime = new RuntimeControls(state,meter,telegram,bot);
+    const models = new ModelControls(state,meter,telegram,bot);
+    // Other relay functions remain available when Linux exports are disabled or unsafe.
+    const exportReader=await openExportReader(home).catch(()=>undefined);
+    const exports=new Exports(state,bot,home,exportReader,telegram);
     state.recover();
     const stopping=new AbortController();
     const stop=()=>stopping.abort();
@@ -119,9 +149,9 @@ try {
     try {
       await relay.connect();
       const runner=new RelayRunner(signal=>relay.pollOnce(signal),[
-        ()=>bridge.dispatchOnce(),()=>bridge.schedulesOnce(),()=>controls.runOnce(),()=>actions.runOnce(),()=>relay.deliverOnce(),
+        ()=>bridge.dispatchOnce(),()=>bridge.schedulesOnce(),()=>controls.runOnce(),()=>actions.runOnce(),()=>models.runOnce(),()=>runtime.runOnce(),()=>runtime.typingOnce(),()=>exports.runOnce(),()=>relay.deliverOnce(),
       ],where=>console.error(`Relay ${where} failed; retrying. Inspect local connection and binding status.`));
       await runner.run(stopping.signal);
-    } finally { process.off("SIGTERM",stop);process.off("SIGINT",stop); }
-  } else throw new Error("Use setup, preview, provision, provision-status, resume-provision, repair-provision, cancel-provision, abandon-provision, pair, revoke, or run");
+    } finally { process.off("SIGTERM",stop);process.off("SIGINT",stop);await exportReader?.close(); }
+  } else throw new Error("Use setup, preview, provision, provision-status, creation-status, resolve-creation, resume-provision, repair-provision, cancel-provision, abandon-provision, replacement-status, resolve-replacement, pair, revoke, or run");
 } finally { db.close(); if (lock) { lock.exec("ROLLBACK"); lock.close(); } }

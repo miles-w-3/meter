@@ -31,7 +31,7 @@ class FakeTelegram implements TelegramTransport {
   }
 }
 function message(id: number, from: number, chat: number, thread: number, text: string, type = "private"): TelegramUpdate {
-  return { update_id: id, message: { from: { id: from }, chat: { id: chat, type }, message_thread_id: thread, text } };
+  return { update_id: id, message: { from: { id: from }, chat: { id: chat, type }, message_thread_id: thread, is_topic_message: true, text } };
 }
 
 test("fake Telegram polling authenticates before persisting, deduplicates and routes delivery by topic", async () => {

@@ -78,3 +78,15 @@ test("local revocation from a second connection fences a queued dispatch while r
     assert.equal(submissions,0);assert.equal(s.work("11").length,0);
   } finally {a.close();b.close();rmSync(dir,{recursive:true,force:true});}
 });
+
+test('owner can request help in an unbound private thread',async()=>{
+  const db=new DatabaseSync(':memory:');
+  try {
+    const s=new TelegramState(db);s.configureOwner('11','12','12');
+    const u=root(1,12,12,'/start');u.message!.message_thread_id=41;
+    s.receive('11',u);
+    assert.equal(s.controls('11')[0].thread,'41');
+    const fake=new Fake();await new Controls(s,{} as MeterClient,fake,'11').runOnce();
+    assert.match(fake.sent[0],/connect/);assert.equal(fake.roots.length,0);
+  } finally {db.close();}
+});

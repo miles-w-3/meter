@@ -1,7 +1,8 @@
+import { telegramHtml } from './render.ts';
 // The relay owns its transport state; Meter remains authoritative for Conduits.
 export type TelegramUpdate = {
   update_id: number;
-  message?: { from?: { id?: number }; chat?: { id?: number; type?: string }; message_thread_id?: number; text?: string; forward_origin?: unknown; forward_date?: unknown };
+  message?: { from?: { id?: number }; chat?: { id?: number; type?: string }; message_id?: number; message_thread_id?: number; is_topic_message?: boolean; forum_topic_created?: { name?: string }; photo?: unknown; document?: unknown; voice?: {file_id?:string; file_size?:number; duration?:number; mime_type?:string}; caption?: string; text?: string; forward_origin?: unknown; forward_date?: unknown };
   callback_query?: { from?: { id?: number }; message?: { chat?: { id?: number; type?: string }; message_thread_id?: number }; data?: string };
 };
 export type Delivery = { binding: number; revision: number; source: string; part: number; chat: string; thread: string; text: string };
@@ -21,11 +22,12 @@ export interface TelegramTransport {
   getUpdates(offset: number, signal?: AbortSignal): Promise<TelegramUpdate[]>;
   setMyCommands(): Promise<void>;
   sendRoot(chat: string, text: string): Promise<void>;
-  sendRootOptions(chat: string, text: string, options: Array<{label:string;token:string}>): Promise<void>;
+  sendRootOptions(chat: string, text: string, options: Array<{label:string;token:string}>, thread?: string): Promise<void>;
   sendConfirmation(chat: string, thread: string, text: string, token: string): Promise<void>;
   deleteForumTopic(chat: string, thread: string): Promise<void>;
   editForumTopic(chat: string, thread: string, name: string): Promise<void>;
   sendMessage(chat: string, thread: string, text: string): Promise<void>;
+  sendTyping?(chat: string, thread: string): Promise<void>;
 }
 
 export class Relay {
@@ -72,6 +74,10 @@ export class Relay {
   }
 }
 
+export class TelegramEntityError extends Error {
+  constructor() { super('Telegram rejected message entities'); }
+}
+
 export class TelegramRateLimit extends Error {
   readonly retryAfter: number;
   constructor(seconds: number) { super("Telegram rate limit"); this.retryAfter = seconds; }
@@ -92,10 +98,11 @@ export class TelegramHttp implements TelegramTransport {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: signal ? AbortSignal.any([signal,AbortSignal.timeout(40000)]) : AbortSignal.timeout(40000),
       });
     } catch { throw new Error("Telegram transport failed"); }
-    let json: { ok?: boolean; result?: T; error_code?: number; parameters?: { retry_after?: number } };
+    let json: { ok?: boolean; result?: T; error_code?: number; description?: string; parameters?: { retry_after?: number } };
     try { json = await response.json() as typeof json; } catch { throw new Error("Invalid Telegram response"); }
     const retry = json.parameters?.retry_after;
     if ((response.status === 429 || json.error_code === 429) && typeof retry === "number" && Number.isFinite(retry) && retry > 0 && retry <= 86400) throw new TelegramRateLimit(retry);
+    if ((response.status===400 || json.error_code===400) && typeof json.description==='string' && /can't parse entities|cannot parse entities/i.test(json.description)) throw new TelegramEntityError();
     if (!response.ok || json.ok !== true || json.result === undefined) throw new Error(`Telegram ${method} failed`);
     return json.result;
   }
@@ -104,20 +111,85 @@ export class TelegramHttp implements TelegramTransport {
   createForumTopic(chat: string, name: string) { return this.call<{ message_thread_id: number }>("createForumTopic", { chat_id: chat, name }); }
   getUpdates(offset: number, signal?: AbortSignal) { return this.call<TelegramUpdate[]>("getUpdates", { offset, timeout: 30, allowed_updates: ["message", "callback_query"] },signal); }
   async setMyCommands() { await this.call("setMyCommands", { commands: [
-    {command:"start",description:"Show help"}, {command:"menu",description:"Show controls"}, {command:"list",description:"List connected Conduits"},
-    {command:"connect",description:"Connect a Conduit"}, {command:"rename",description:"Rename this Conduit after confirmation"},
+    {command:"start",description:"Show help"}, {command:"menu",description:"Show controls"}, {command:"list",description:"List connected Conduits"}, {command:"send",description:"Send a file from this Conduit export directory"},
+    {command:"connect",description:"Connect a Conduit"}, {command:"new",description:"Create a Conduit and topic"}, {command:"rename",description:"Rename this Conduit after confirmation"},
+    {command:"model",description:"Choose model and thinking"}, {command:"status",description:"Show topic work status"}, {command:"context",description:"Show estimated context usage"}, {command:"workers",description:"List workers"}, {command:"queue",description:"List queued work"}, {command:"replace",description:"Replace idle supervisor after confirmation"}, {command:"stop",description:"Stop the current run"},
     {command:"disconnect",description:"Disconnect this topic"}, {command:"remove",description:"Remove this topic after confirmation"},
   ] }); }
   async sendRoot(chat: string, text: string) { await this.call("sendMessage", { chat_id: chat, text }); }
-  async sendRootOptions(chat: string, text: string, options: Array<{label:string;token:string}>) {
-    await this.call("sendMessage", {chat_id:chat,text,reply_markup:{inline_keyboard:options.map(o=>[{text:o.label,callback_data:o.token}])}});
+  async sendRootOptions(chat: string, text: string, options: Array<{label:string;token:string}>, thread?: string) {
+    await this.call("sendMessage", {chat_id:chat,...(thread ? {message_thread_id:Number(thread)} : {}),text,reply_markup:{inline_keyboard:options.map(o=>[{text:o.label,callback_data:o.token}])}});
   }
   async sendConfirmation(chat: string, thread: string, text: string, token: string) {
     await this.call("sendMessage", { chat_id: chat, message_thread_id: Number(thread), text, reply_markup: { inline_keyboard: [[{ text: "Confirm", callback_data: token }]] } });
   }
   async deleteForumTopic(chat: string, thread: string) { await this.call("deleteForumTopic", { chat_id: chat, message_thread_id: Number(thread) }); }
   async editForumTopic(chat: string, thread: string, name: string) { await this.call("editForumTopic", { chat_id: chat, message_thread_id: Number(thread), name }); }
+  // Fixed-host bounded inbound transport. Voice/audio are not supported.
+  async downloadMedia(fileId:string,kind:'photo'|'document',signal?:AbortSignal) {
+    if(!/^[A-Za-z0-9_-]{1,256}$/.test(fileId) || (kind!=='photo' && kind!=='document')) throw new Error('Invalid media request');
+    const metadata=await this.call<{file_path?:unknown;file_size?:unknown}>('getFile',{file_id:fileId},signal);
+    const cap=2_000_000;
+    const path=metadata.file_path,size=metadata.file_size;
+    const allowed=kind==='photo' ? /^photos\/file_[0-9]+\.(?:jpg|jpeg|png)$/i : /^documents\/file_[0-9]+\.(?:pdf|txt|md|csv|png|jpg|jpeg)$/i;
+    if(typeof path!=='string' || !allowed.test(path) || typeof size!=='number' || !Number.isSafeInteger(size) || size<=0 || size>cap) throw new Error('Invalid media metadata');
+    let response:Response;
+    try {response=await fetch(`https://api.telegram.org/file/bot${this.token}/${path}`,{redirect:'error',signal:signal?AbortSignal.any([signal,AbortSignal.timeout(30000)]):AbortSignal.timeout(30000)});}
+    catch {throw new Error('Media download failed');}
+    if(response.status===429) {
+      const retry=Number(response.headers.get('retry-after'));
+      if(Number.isFinite(retry) && retry>0 && retry<=86400) throw new TelegramRateLimit(retry);
+    }
+    if(!response.ok || !response.body) throw new Error('Media download failed');
+    const declared=response.headers.get('content-length');
+    if(declared!==null && (!/^[0-9]+$/.test(declared) || Number(declared)>cap || Number(declared)!==size)) {await response.body.cancel().catch(()=>{});throw new Error('Invalid media size');}
+    const reader=response.body.getReader(),chunks:Buffer[]=[];let total=0;
+    try {
+      while(true) {const {done,value}=await reader.read();if(done)break;total+=value.byteLength;if(total>cap || total>size)throw new Error('Invalid media size');chunks.push(Buffer.from(value));}
+      if(total!==size)throw new Error('Invalid media size');
+      return Buffer.concat(chunks,total);
+    } catch(error) {if(error instanceof Error && error.message==='Invalid media size')throw error;throw new Error('Media download failed');}
+    finally {await reader.cancel().catch(()=>{});}
+  }
+  // The scoped export worker supplies bytes; this transport never opens paths
+  // or infers files from assistant text.
+  async sendExport(chat:string,thread:string,kind:'photo'|'document',name:string,mime:string,data:Uint8Array,caption='') {
+    if(!/^[1-9][0-9]*$/.test(chat) || !/^[1-9][0-9]*$/.test(thread) || !Number.isSafeInteger(Number(chat)) || !Number.isSafeInteger(Number(thread))) throw new Error('Invalid export destination');
+    if(!/^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$/.test(name) || name.includes('..') || caption.length>1024 || !caption.isWellFormed() || !data.length || data.length>5_000_000) throw new Error('Invalid export');
+    const allowed=kind==='photo' ? ['image/jpeg','image/png'] : kind==='document' ? ['text/plain','application/pdf','image/jpeg','image/png'] : [];
+    const extensions:Record<string,RegExp>={'text/plain':/\.(?:txt|md|csv)$/i,'application/pdf':/\.pdf$/i,'image/png':/\.png$/i,'image/jpeg':/\.jpe?g$/i};
+    if(!allowed.includes(mime) || !extensions[mime]?.test(name) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(caption)) throw new Error('Invalid export type');
+    if(mime==='text/plain') {try{const decoded=new TextDecoder('utf-8',{fatal:true}).decode(data);if(decoded.includes('\0'))throw new Error();}catch{throw new Error('Invalid export type');}}
+    const starts=(signature:number[])=>signature.every((value,index)=>data[index]===value);
+    if(mime==='image/png' && !starts([137,80,78,71,13,10,26,10])) throw new Error('Invalid export type');
+    if(mime==='image/jpeg' && !starts([255,216,255])) throw new Error('Invalid export type');
+    if(mime==='application/pdf' && !starts([37,80,68,70,45])) throw new Error('Invalid export type');
+    const method=kind==='photo'?'sendPhoto':'sendDocument', field=kind==='photo'?'photo':'document';
+    const form=new FormData();form.set('chat_id',chat);form.set('message_thread_id',thread);if(caption)form.set('caption',caption);
+    form.set(field,new Blob([Uint8Array.from(data)],{type:mime}),name);
+    let response:Response;
+    try {response=await fetch(`https://api.telegram.org/bot${this.token}/${method}`,{method:'POST',body:form,signal:AbortSignal.timeout(40000)});}
+    catch {throw new Error('Telegram export transport failed or outcome unknown');}
+    let json:{ok?:boolean;result?:{message_id?:number};error_code?:number;parameters?:{retry_after?:number}};
+    try {json=await response.json() as typeof json;}catch{throw new Error('Telegram export response invalid or outcome unknown');}
+    const retry=json.parameters?.retry_after;
+    if((response.status===429 || json.error_code===429) && typeof retry==='number' && Number.isFinite(retry) && retry>0 && retry<=86400) throw new TelegramRateLimit(retry);
+    if(!response.ok || json.ok!==true || !Number.isSafeInteger(json.result?.message_id) || json.result!.message_id!<=0) throw new Error('Telegram export rejected or outcome unknown');
+    return json.result!.message_id!;
+  }
+  // Drafts are transient plain text, never part of durable delivery. Bound the
+  // request separately so unsupported clients cannot stall final messages.
+  async sendMessageDraft(chat: string, thread: string, id: number, text: string) {
+    await this.call("sendMessageDraft", {chat_id:chat,message_thread_id:Number(thread),draft_id:id,text}, AbortSignal.timeout(2000));
+  }
+  async sendTyping(chat: string, thread: string) { await this.call("sendChatAction", {chat_id:chat,message_thread_id:Number(thread),action:"typing"}); }
   async sendMessage(chat: string, thread: string, text: string) {
-    await this.call("sendMessage", { chat_id: chat, message_thread_id: Number(thread), text });
+    try { await this.call("sendMessage", { chat_id: chat, message_thread_id: Number(thread), text:telegramHtml(text), parse_mode:'HTML' }); }
+    catch(error) {
+      // An explicit parse error proves Telegram rejected the formatted message.
+      // Never send a fallback for an ambiguous transport error or a 429.
+      if (!(error instanceof TelegramEntityError)) throw error;
+      await this.call("sendMessage", {chat_id:chat,message_thread_id:Number(thread),text});
+    }
   }
 }

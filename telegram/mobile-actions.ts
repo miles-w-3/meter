@@ -1,7 +1,8 @@
 import { TelegramRateLimit, type TelegramTransport } from "./relay.ts";
 import { TelegramState } from "./state.ts";
-import { MeterClient } from "./meter-client.ts";
-import { Provisioner } from "./provision.ts";
+import { MeterApiError, MeterClient } from "./meter-client.ts";
+import { Provisioner, ProvisionNeedsReview } from "./provision.ts";
+import { conduitCreate } from '../contracts/schemas.ts';
 
 // Topic-level owner controls. Confirmation tokens are persisted before sending,
 // bound to owner/chat/topic/binding revision, single use and expire after 5m.
@@ -12,6 +13,47 @@ export class MobileActions {
   private readonly meter?: MeterClient;
   constructor(state: TelegramState, telegram: TelegramTransport, bot: string, meter?: MeterClient) { this.state=state;this.telegram=telegram;this.bot=bot;this.meter=meter; }
   async runOnce() {
+    if (this.meter) for (const job of this.state.manualJobs(this.bot)) {
+      const from=job.state as 'offer_pending'|'confirmed'|'created';
+      if (!this.state.claimManual(this.bot,job.chat,job.thread,from)) continue;
+      if (from==='offer_pending') {
+        try {
+          if (!job.token) throw new Error('Missing confirmation');
+          await this.telegram.sendConfirmation(job.chat,job.thread,`Create and connect a new Meter Conduit named “${job.name}” to this topic? It has ordinary Meter capabilities. The message that prompted this offer is not submitted.`,job.token);
+          this.state.manualOfferResult(this.bot,job.chat,job.thread,'offered');
+        } catch(error) {
+          if (error instanceof TelegramRateLimit) {this.state.deferBot(this.bot,error.retryAfter);this.state.manualOfferResult(this.bot,job.chat,job.thread,'offer_pending',Date.now()+error.retryAfter*1000);}
+          else this.state.manualOfferResult(this.bot,job.chat,job.thread,'offer_uncertain');
+        }
+      } else try {
+        if (from==='confirmed') {
+          if (!conduitCreate.safeParse({name:job.name}).success) {this.state.failManual(this.bot,job.chat,job.thread,'invalid');continue;}
+          if (this.state.hasUnresolvedCreateName(this.bot,job.name,undefined,{chat:job.chat,thread:job.thread})) {this.state.failManual(this.bot,job.chat,job.thread,'blocked');continue;}
+          const created=await this.meter.createConduit(job.name);
+          this.state.manualCreated(this.bot,job.chat,job.thread,created.project,created.conduit);
+        } else {
+          if (!job.project || !job.conduit) throw new Error('Missing created Conduit');
+          const {replyHead}=await this.meter.describeConduit(job.project,job.conduit,null);
+          const cursor=await this.meter.outcomeHead(job.project);
+          this.state.bindManual(this.bot,job.chat,job.thread,cursor,replyHead);
+        }
+      } catch(error) { this.state.failManual(this.bot,job.chat,job.thread,from==='confirmed' ? error instanceof MeterApiError && ['project_name_exists','project_exists'].includes(error.code) ? 'create_rejected' : 'create_unknown' : 'bind_failed'); }
+    }
+    if (this.meter) for (const job of this.state.pendingNewJobs(this.bot)) {
+      if (!this.state.claimNewJob(this.bot,job.update_id,job.state as 'pending'|'created')) continue;
+      try {
+        if (job.state==='pending') {
+          if (!conduitCreate.safeParse({name:job.name}).success) {this.state.failNewJob(this.bot,job.update_id,'invalid');continue;}
+          if (this.state.hasUnresolvedCreateName(this.bot,job.name,job.update_id)) {this.state.failNewJob(this.bot,job.update_id,'blocked');continue;}
+          const created=await this.meter.createConduit(job.name);
+          this.state.newJobCreated(this.bot,job.update_id,created.project,created.conduit);
+        } else {
+          if (!job.project || !job.conduit) throw new Error('Missing created Conduit');
+          await new Provisioner(this.state,this.meter,this.telegram,this.bot).create(job.chat,job.project,job.conduit);
+          this.state.finishNewJob(this.bot,job.update_id,'done');
+        }
+      } catch(error) { this.state.failNewJob(this.bot,job.update_id,job.state==='pending' ? error instanceof MeterApiError && ['project_name_exists','project_exists'].includes(error.code) ? 'create_rejected' : 'create_unknown' : error instanceof ProvisionNeedsReview?'topic_unknown':'topic_preflight',error instanceof ProvisionNeedsReview?error.id:undefined); }
+    }
     if (this.meter) for (const job of this.state.pendingConnectJobs(this.bot)) {
       if (!this.state.claimConnectJob(this.bot,job.update_id)) continue;
       try {
@@ -52,6 +94,17 @@ export class MobileActions {
       } catch(error) {
         if (error instanceof TelegramRateLimit) this.state.deferTopicConfirmation(this.bot,row.update_id,confirmation.token,error.retryAfter);
         else this.state.finishTopicConfirmation(this.bot,row.update_id,'uncertain');
+      }
+    }
+    for (const notice of this.state.provisionNotices(this.bot)) {
+      if(!this.state.claimProvisionNotice(this.bot,notice.key)) continue;
+      try {
+        if(notice.thread) await this.telegram.sendMessage(notice.chat,notice.thread,notice.text);
+        else await this.telegram.sendRoot(notice.chat,notice.text);
+        this.state.finishProvisionNotice(this.bot,notice.key,'sent');
+      } catch(error) {
+        if(error instanceof TelegramRateLimit) this.state.deferProvisionNotice(this.bot,notice.key,error.retryAfter);
+        else this.state.finishProvisionNotice(this.bot,notice.key,'uncertain');
       }
     }
     for (const deletion of this.state.pendingTopicDeletions(this.bot)) {

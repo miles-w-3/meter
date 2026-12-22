@@ -1,0 +1,46 @@
+# Explicit Telegram file export (experimental, Linux only)
+
+In the bound private Conduit topic, the authorized Telegram owner sends `/send`
+to see the exact export directory, then `/send filename` to send one file. The
+name is a single ASCII basename (letters, digits, `.`, `_`, `-`, at most 96
+characters, beginning with a letter or digit, no `..`). No paths, subdirectories,
+URLs, captions or generic commands are interpreted. Other users, forwarded
+messages, groups, unbound topics and unrelated slash commands cannot request a
+file. This is an explicit owner request, not an instruction inferred from agent
+output.
+
+The directory shown is `<relay-home>/exports/<conduit-UUID>`, where relay-home
+is `METER_TELEGRAM_HOME` if set, otherwise `<METER_HOME>/telegram`. On startup
+on Linux, the relay creates and pins `exports` with private permissions. Tell
+the Conduit agent the exact directory shown by `/send`; ask it to create the
+UUID directory with mode 0700 and write the desired file there, for example
+`mkdir -m 700 -p -- '<directory shown by /send>'`, followed by writing a
+regular file inside it. Relay and agent must run as the same local user and
+share the filesystem. Review the file before asking Telegram to send it. The
+relay does not delete files: remove them when no longer needed. SQLite retains
+job metadata; filesystem snapshots and backups have their own retention.
+
+PNG and JPEG names are sent as photos. UTF-8 TXT, MD and CSV, and PDF names
+are sent as documents. One nonempty file is limited to 5,000,000 bytes. The
+transport checks extensions and basic signatures/UTF-8, not full image or PDF
+decoding, malware scanning, or suitability for a recipient. Audio and other
+formats are rejected. The final file must be owned by the relay user, regular,
+and have exactly one hard link. The export root and UUID directory must be
+owned by that user and inaccessible to group/others; neither the root, UUID
+directory, nor filename may be a symlink. Linux procfs must be mounted at
+`/proc`. The configured relay home and its ancestors must be trusted local
+paths controlled by the operator. The root is pinned at startup; if it is
+replaced, restart the relay after reviewing the replacement.
+
+Each accepted request is durably journaled with its owner, binding and revision.
+The relay attempts a send at most once. If the process crashes after claiming a
+job, or the Telegram call fails, the outcome is uncertain and **not retried**:
+check the topic before issuing another request. Read failures and unsupported
+platforms fail closed, with a topic notice. A revoked binding blocks queued
+sends and is checked again after reading, but an already in-flight Telegram
+request cannot be recalled. A crash before claiming may process the pending
+request after restart. This is not exactly-once delivery or a global bot lock.
+
+The filesystem reader is deliberately disabled on macOS and other platforms.
+The Linux-specific tests in `telegram/export-reader.test.ts` need an isolated
+Linux run; no Pi deployment or live Telegram validation is implied.

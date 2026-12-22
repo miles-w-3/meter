@@ -1,6 +1,6 @@
 import { request } from "node:http";
 import { z } from "zod";
-import { catalog, conversation, projectRecord, projectRenameInput, conduitRequest, conduitRequestReceipt, conduitRequestResult, scheduleOutcomePage, submitInput, receipt, problem } from "../contracts/schemas.ts";
+import { type ImageAttachment, catalog, conversation, projectRecord, conduitCreate, conduitRuntime, conduitStop, conduitInspect, conduitModelPicker, conduitModelChange, projectRenameInput, conduitRequest, conduitRequestReceipt, conduitRequestResult, scheduleOutcomePage, submitInput, receipt, problem } from "../contracts/schemas.ts";
 
 export class MeterApiError extends Error {
   readonly code: string;
@@ -41,17 +41,59 @@ export class MeterClient {
       req.end(payload);
     });
   }
+  async createConduit(name: string) {
+    const input=conduitCreate.parse({name,supervision:"automatic"});
+    const result=projectRecord.parse(await this.call('/v1/conduits','POST',input));
+    const project=uuid.parse(result.id), conduit=uuid.parse(result.conduit?.id);
+    conversationId.parse(result.conduit?.active);
+    return {project,conduit};
+  }
+  async modelPicker(project:string,conduit:string) {
+    uuid.parse(project);uuid.parse(conduit);
+    return conduitModelPicker.parse(await this.call(`/v1/conduits/${project}/model?conduit=${encodeURIComponent(conduit)}`,'GET'));
+  }
+  async changeConduitModel(project:string,input:unknown) {
+    uuid.parse(project);const data=conduitModelChange.parse(input);
+    const value=conversation.parse(await this.call(`/v1/conduits/${project}/model`,'PUT',data));
+    if(value.id!==data.supervisor || value.selection?.model?.provider!==data.model.provider || value.selection?.model?.modelId!==data.model.modelId || value.selection.thinkingLevel!==data.thinkingLevel) throw new Error('Invalid model change result');
+    return value;
+  }
+  async inspect(project:string,conduit:string,section:'context'|'workers'|'queue',offset=0) {
+    uuid.parse(project);uuid.parse(conduit);z.int().min(0).max(1000000).parse(offset);
+    return conduitInspect.parse(await this.call(`/v1/conduits/${project}/inspect?conduit=${encodeURIComponent(conduit)}&section=${section}&offset=${offset}`,'GET'));
+  }
+  async replaceConduit(project:string,conduit:string,expected:string) {
+    uuid.parse(project);uuid.parse(conduit);conversationId.parse(expected);
+    const result=projectRecord.parse(await this.call('/v1/conduits', 'PUT', {projectId: project, action: 'replace', expected, expectedConduit: conduit}));
+    if (result.id!==project || result.conduit?.id!==conduit || result.conduit.active===expected) throw new Error('Invalid replacement result');
+    return result;
+  }
+  async runtime(project:string, conduit:string) {
+    uuid.parse(project);uuid.parse(conduit);
+    return conduitRuntime.parse(await this.call(`/v1/conduits/${project}/runtime?conduit=${encodeURIComponent(conduit)}`,'GET'));
+  }
+  async stopRun(project:string, conduit:string, supervisor:string, target:string) {
+    uuid.parse(project);
+    const body=conduitStop.parse({conduit,supervisor,target});
+    const result=z.object({stopped:z.literal(true)}).parse(await this.call(`/v1/conduits/${project}/runtime`,'POST',body));
+    return result;
+  }
   async catalogConduits() {
     const value=catalog.parse(await this.call('/v1/catalog','GET'));
     return value.projects.flatMap(row => row.conduit && uuid.safeParse(row.id).success && conversationId.safeParse(row.conduit.active).success
       ? [{project:row.id,conduit:row.conduit.id}] : []);
   }
-  async describeConduit(project: string, expectedConduit: string) {
+  async describeConduit(project: string, expectedConduit: string, after?: number | null) {
     uuid.parse(project);uuid.parse(expectedConduit);
-    const row=projectRecord.parse(await this.call(`/v1/conduits/${project}`, "GET"));
+    const path = this.projectPath(project);
+    const query = after === undefined ? '' : `?repliesAfter=${after ?? 'head'}`;
+    const row = projectRecord.extend({
+      replyHead: z.int().nonnegative().optional(),
+      replies: z.array(z.object({cursor: z.int().positive(), text: z.string()})).optional(),
+    }).parse(await this.call(path + query, "GET"));
     if (row.id !== project || row.conduit?.id !== expectedConduit || !conversationId.safeParse(row.conduit.active).success) throw new Error("Conduit is unavailable or changed");
     if (!row.name.trim()) throw new Error("Conduit name unavailable");
-    return { active: row.conduit.active, name: row.name };
+    return { active: row.conduit.active, name: row.name, replyHead: row.replyHead, replies: row.replies };
   }
   async resolveConduit(project: string, expectedConduit: string) { return (await this.describeConduit(project,expectedConduit)).active; }
   async previewConduit(project: string, expectedConduit: string) {
@@ -66,8 +108,10 @@ export class MeterClient {
     const result=projectRecord.parse(await this.call(`/v1/projects/${project}`,"PUT",input));
     if (result.id!==project || result.name!==input.name) throw new Error("invalid rename result");
   }
-  async submitRequest(project: string, requestId: string, content: string) {
-    const input=conduitRequest.parse({requestId,content});
+  async submitRequest(project: string, requestId: string, content: string, images?: ImageAttachment[]) {
+    const parsed=conduitRequest.safeParse({requestId,content,...(images?.length ? {images} : {})});
+    if (!parsed.success) throw new MeterApiError(400, 'invalid_request');
+    const input=parsed.data;
     return conduitRequestReceipt.parse(await this.call(this.projectPath(project)+"/requests","POST",input));
   }
   async requestResult(project: string, requestId: string) {

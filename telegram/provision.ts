@@ -33,11 +33,11 @@ export class Provisioner {
     if (me.has_topics_enabled !== true) throw new Error("Bot private topics are not enabled");
     if (!me.username) throw new Error("Bot username is required for topic links");
     this.state.setBotUsername(this.bot,me.username);
-    const projectInfo=await this.meter.describeConduit(project,conduit);
+    const projectInfo=await this.meter.describeConduit(project,conduit,null);
     const name=projectInfo.name.trim();
     if (!name || Array.from(name).length>128) throw new Error("Conduit name is not a valid topic label");
     const cursor=await this.meter.outcomeHead(project);
-    const id=this.state.beginProvision(this.bot,chat,project,conduit,name,cursor,bindingGeneration);
+    const id=this.state.beginProvision(this.bot,chat,project,conduit,name,cursor,bindingGeneration,projectInfo.replyHead);
     let thread: number;
     try {
       const topic=await this.telegram.createForumTopic(chat,name);

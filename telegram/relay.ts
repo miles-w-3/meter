@@ -3,7 +3,7 @@ import { telegramHtml } from './render.ts';
 export type TelegramUpdate = {
   update_id: number;
   message?: { from?: { id?: number }; chat?: { id?: number; type?: string }; message_id?: number; message_thread_id?: number; is_topic_message?: boolean; forum_topic_created?: { name?: string }; photo?: unknown; document?: unknown; voice?: {file_id?:string; file_size?:number; duration?:number; mime_type?:string}; caption?: string; text?: string; forward_origin?: unknown; forward_date?: unknown };
-  callback_query?: { from?: { id?: number }; message?: { chat?: { id?: number; type?: string }; message_thread_id?: number }; data?: string };
+  callback_query?: { id?: string; from?: { id?: number }; message?: { message_id?: number; chat?: { id?: number; type?: string }; message_thread_id?: number }; data?: string };
 };
 export type Delivery = { binding: number; revision: number; source: string; part: number; chat: string; thread: string; text: string };
 export interface RelayStore {
@@ -22,6 +22,8 @@ export interface TelegramTransport {
   getUpdates(offset: number, signal?: AbortSignal): Promise<TelegramUpdate[]>;
   setMyCommands(): Promise<void>;
   sendRoot(chat: string, text: string): Promise<void>;
+  answerCallback?(id:string): Promise<void>;
+  modelMenu?(chat:string,thread:string,message:number|null,text:string,rows:Array<Array<{label:string;token:string}>>): Promise<void>;
   sendRootOptions(chat: string, text: string, options: Array<{label:string;token:string}>, thread?: string): Promise<void>;
   sendConfirmation(chat: string, thread: string, text: string, token: string): Promise<void>;
   deleteForumTopic(chat: string, thread: string): Promise<void>;
@@ -55,6 +57,8 @@ export class Relay {
     for (const update of [...updates].sort((a, b) => a.update_id - b.update_id)) {
       if (!Number.isSafeInteger(update.update_id) || update.update_id < 0) throw new Error("invalid Telegram update ID");
       await this.store.receive(this.bot, update);
+      const id=update.callback_query?.id;
+      if (id && this.telegram.answerCallback) await this.telegram.answerCallback(id).catch(()=>{});
     }
     return updates.length;
   }
@@ -117,6 +121,14 @@ export class TelegramHttp implements TelegramTransport {
     {command:"disconnect",description:"Disconnect this topic"}, {command:"remove",description:"Remove this topic after confirmation"},
   ] }); }
   async sendRoot(chat: string, text: string) { await this.call("sendMessage", { chat_id: chat, text }); }
+  async answerCallback(id:string) {
+    await this.call('answerCallbackQuery',{callback_query_id:id},AbortSignal.timeout(2000));
+  }
+  async modelMenu(chat:string,thread:string,message:number|null,text:string,rows:Array<Array<{label:string;token:string}>>) {
+    const reply_markup={inline_keyboard:rows.map(row=>row.map(o=>({text:o.label,callback_data:o.token})))};
+    const target=message ? {message_id:message} : {message_thread_id:Number(thread)};
+    await this.call(message ? 'editMessageText' : 'sendMessage',{chat_id:chat,...target,text,reply_markup});
+  }
   async sendRootOptions(chat: string, text: string, options: Array<{label:string;token:string}>, thread?: string) {
     await this.call("sendMessage", {chat_id:chat,...(thread ? {message_thread_id:Number(thread)} : {}),text,reply_markup:{inline_keyboard:options.map(o=>[{text:o.label,callback_data:o.token}])}});
   }

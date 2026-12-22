@@ -201,6 +201,8 @@ export class TelegramState {
       );
       `);
       if (!db.prepare("SELECT 1 FROM pragma_table_info('telegram_new_jobs') WHERE name='thread'").get()) db.exec("ALTER TABLE telegram_new_jobs ADD COLUMN thread TEXT");
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('telegram_model_jobs') WHERE name='message_id'").get())
+        db.exec('ALTER TABLE telegram_model_jobs ADD COLUMN message_id INTEGER');
       if (!db.prepare("SELECT 1 FROM pragma_table_info('telegram_model_jobs') WHERE name='created'").get()) db.exec("ALTER TABLE telegram_model_jobs ADD COLUMN created INTEGER NOT NULL DEFAULT 0");
       if (!db.prepare("SELECT 1 FROM pragma_table_info('telegram_controls') WHERE name='thread'").get())
         db.exec('ALTER TABLE telegram_controls ADD COLUMN thread TEXT');
@@ -502,7 +504,10 @@ export class TelegramState {
         if(token) {
           const used=this.db.prepare("UPDATE telegram_model_tokens SET used=1,payload='' WHERE token=? AND used=0").run(cb.data);
           if(used.changes===1) {
-            this.db.prepare("INSERT OR IGNORE INTO telegram_model_jobs(bot,update_id,binding,revision,kind,payload,state,created) VALUES(?,?,?,?,?,?,'pending',?)").run(bot,update.update_id,Number(token.binding),Number(token.revision),String(token.kind),String(token.payload),Date.now());
+            // Invalidate the other choices from this keyboard, not other open menus.
+            const group=cb.data.split(':')[0];
+            this.db.prepare("DELETE FROM telegram_model_tokens WHERE binding=? AND token GLOB ?").run(token.binding,group+':*');
+            this.db.prepare("INSERT OR IGNORE INTO telegram_model_jobs(bot,update_id,binding,revision,kind,payload,state,created,message_id) VALUES(?,?,?,?,?,?,'pending',?,?)").run(bot,update.update_id,Number(token.binding),Number(token.revision),String(token.kind),String(token.payload),Date.now(),validId(cb.message.message_id)?cb.message.message_id:null);
             accepted=true;
           }
         }
@@ -651,19 +656,20 @@ export class TelegramState {
 
   modelJobs(bot:string) {
     return this.db.prepare(`SELECT j.*,b.chat,b.thread,b.conduit,p.project FROM telegram_model_jobs j JOIN telegram_bindings b ON b.id=j.binding AND b.revision=j.revision AND b.active=1
-      JOIN telegram_projects p ON p.binding=b.id WHERE j.bot=? AND j.state='pending' ORDER BY j.update_id`).all(bot) as unknown as Array<{bot:string;update_id:number;binding:number;revision:number;kind:'picker'|'levels'|'apply';payload:string;created:number;chat:string;thread:string;project:string;conduit:string}>;
+      JOIN telegram_projects p ON p.binding=b.id WHERE j.bot=? AND j.state='pending' ORDER BY j.update_id`).all(bot) as unknown as Array<{bot:string;update_id:number;binding:number;revision:number;message_id:number|null;kind:'picker'|'levels'|'apply'|'cancel';payload:string;created:number;chat:string;thread:string;project:string;conduit:string}>;
   }
   claimModelJob(bot:string,update:number,binding:number,revision:number) {
     return this.db.prepare(`UPDATE telegram_model_jobs SET state='sending' WHERE bot=? AND update_id=? AND binding=? AND revision=? AND state='pending'
       AND EXISTS(SELECT 1 FROM telegram_bindings b JOIN telegram_owners o ON o.bot=b.bot AND o.chat=b.chat WHERE b.id=? AND b.revision=? AND b.active=1)`).run(bot,update,binding,revision,binding,revision).changes===1;
   }
-  modelOptions(bot:string,update:number,binding:number,revision:number,items:Array<{label:string;kind:'levels'|'apply';payload:string}>) {
+  modelOptions(bot:string,update:number,binding:number,revision:number,items:Array<{label:string;kind:'picker'|'levels'|'apply'|'cancel';payload:string}>) {
     return this.atomic(()=>{
       const row=this.db.prepare(`SELECT b.chat,b.thread,o.owner FROM telegram_model_jobs j JOIN telegram_bindings b ON b.id=j.binding AND b.revision=j.revision AND b.active=1
         JOIN telegram_owners o ON o.bot=b.bot AND o.chat=b.chat WHERE j.bot=? AND j.update_id=? AND j.binding=? AND j.revision=? AND j.state='sending'`).get(bot,update,binding,revision);
       if(!row) return undefined;
       this.db.prepare("DELETE FROM telegram_model_tokens WHERE bot=? AND (used=1 OR expires<=?)").run(bot,Date.now());
-      const options=items.map(item=>{const token=`z_${randomUUID()}`;this.db.prepare(`INSERT INTO telegram_model_tokens(token,bot,owner,chat,thread,binding,revision,kind,payload,expires) VALUES(?,?,?,?,?,?,?,?,?,?)`).run(token,bot,String(row.owner),String(row.chat),String(row.thread),binding,revision,item.kind,item.payload,Date.now()+300000);return {label:item.label,token};});
+      const group=`z_${randomUUID()}`;
+      const options=items.map((item,i)=>{const token=`${group}:${i}`;this.db.prepare(`INSERT INTO telegram_model_tokens(token,bot,owner,chat,thread,binding,revision,kind,payload,expires) VALUES(?,?,?,?,?,?,?,?,?,?)`).run(token,bot,String(row.owner),String(row.chat),String(row.thread),binding,revision,item.kind,item.payload,Date.now()+300000);return {label:item.label,token};});
       this.db.prepare("UPDATE telegram_model_jobs SET state='done',payload='' WHERE bot=? AND update_id=? AND state='sending'").run(bot,update);
       return options;
     });
@@ -671,7 +677,7 @@ export class TelegramState {
   finishModelJob(bot:string,update:number,binding:number,revision:number,text:string,outcome:'done'|'uncertain'='done') {
     this.atomic(()=>{
       const changed=this.db.prepare("UPDATE telegram_model_jobs SET state=?,payload='' WHERE bot=? AND update_id=? AND state='sending'").run(outcome,bot,update).changes;
-      if(changed && this.isActive(binding,revision)) this.enqueue(binding,revision,`model/${bot}/${update}`,0,text);
+      if(changed && text && this.isActive(binding,revision)) this.enqueue(binding,revision,`model/${bot}/${update}`,0,text);
     });
   }
 

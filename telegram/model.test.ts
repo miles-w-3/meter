@@ -17,10 +17,10 @@ function setup(){const db=new DatabaseSync(':memory:'),state=new TelegramState(d
 test('model picker isolates owner/topic, scopes callbacks, supports levels, single attempt and replay safety',{timeout:5000},async()=>{
  const f=setup();try{
   f.state.receive('11',msg(1,'/model',99));f.state.receive('11',msg(2,'/model',12,22));f.state.receive('11',msg(3,'/model',12,21,false));await f.actions.runOnce();assert.equal(f.options.length,0);
-  f.state.receive('11',msg(4));await f.actions.runOnce();assert.equal(f.options[0].label,'faux/new');const first=f.options[0].token;
-  f.state.receive('11',tap(5,first,99));f.state.receive('11',tap(6,first,12,22));f.state.receive('11',tap(7,first,12,21,99));await f.actions.runOnce();assert.equal(f.options.length,1);
-  f.state.receive('11',tap(8,first));await f.actions.runOnce();assert.deepEqual(f.options.map(o=>o.label),['off','high']);const high=f.options[1].token;
-  f.state.receive('11',tap(9,high));f.state.receive('11',tap(10,high));await f.actions.runOnce();await f.actions.runOnce();assert.equal(f.posts,1);assert.match(String(f.db.prepare("SELECT text FROM telegram_outbox WHERE source='model/11/9'").get()?.text),/changed in place/);
+  f.state.receive('11',msg(4));await f.actions.runOnce();assert.equal(f.options[0].label,'new');const first=f.options[0].token;
+  f.state.receive('11',tap(5,first,99));f.state.receive('11',tap(6,first,12,22));f.state.receive('11',tap(7,first,12,21,99));await f.actions.runOnce();assert.equal(f.options.length,2);
+  f.state.receive('11',tap(8,first));await f.actions.runOnce();assert.deepEqual(f.options.map(o=>o.label),['Off','High','← Back','Cancel']);const high=f.options[1].token;
+  f.state.receive('11',tap(9,high));f.state.receive('11',tap(10,high));await f.actions.runOnce();await f.actions.runOnce();assert.equal(f.posts,1);assert.match(String(f.db.prepare("SELECT text FROM telegram_outbox WHERE source='model/11/9'").get()?.text),/✓/);
  }finally{f.db.close();}
 });
 test('stale, expired, revoked and ambiguous jobs fail closed',{timeout:5000},async()=>{
@@ -48,9 +48,9 @@ test('empty configured inventory and busy backend return actionable notices',{ti
 test('model pages are bounded and delayed confirmed jobs expire before mutation',{timeout:5000},async()=>{
  const f=setup();try {
   const first=f.snapshot.models[0];f.snapshot.models=Array.from({length:11},(_,i)=>({...first,modelId:`m${i}`}));
-  f.state.receive('11',msg(1,'/model'));await f.actions.runOnce();assert.equal(f.options.length,10);assert.equal(f.options[0].label,'faux/m0');
-  f.state.receive('11',msg(2,'/model 10'));await f.actions.runOnce();assert.equal(f.options.length,1);assert.equal(f.options[0].label,'faux/m10');
-  f.state.receive('11',tap(3,f.options[0].token));await f.actions.runOnce();const high=f.options.find(o=>o.label==='high')!;f.state.receive('11',tap(4,high.token));
+  f.state.receive('11',msg(1,'/model'));await f.actions.runOnce();assert.equal(f.options.length,12);assert.equal(f.options[10].label,'m10');
+  f.state.receive('11',msg(2,'/model 10'));await f.actions.runOnce();assert.equal(f.options[0].label,'m10');
+  f.state.receive('11',tap(3,f.options[0].token));await f.actions.runOnce();const high=f.options.find(o=>o.label==='High')!;f.state.receive('11',tap(4,high.token));
   f.db.prepare('UPDATE telegram_model_jobs SET created=0 WHERE update_id=4').run();await f.actions.runOnce();assert.equal(f.posts,0);assert.match(String(f.db.prepare("SELECT text FROM telegram_outbox WHERE source='model/11/4'").get()?.text),/expired/);
  }finally{f.db.close();}
 });
@@ -70,4 +70,22 @@ test('availability is rechecked before showing levels and in-flight apply is nev
   f.state.receive('11',msg(3));await f.actions.runOnce();f.state.receive('11',tap(4,f.options[0].token));await f.actions.runOnce();f.state.receive('11',tap(5,f.options[1].token));
   assert.ok(f.state.claimModelJob('11',5,f.b,1));f.state.recover();await f.actions.runOnce();assert.equal(f.posts,0);assert.equal(f.db.prepare('SELECT state FROM telegram_model_jobs WHERE update_id=5').get()?.state,'uncertain');assert.match(String(f.db.prepare("SELECT text FROM telegram_outbox WHERE source='model/11/5'").get()?.text),/unknown after restart/);
  }finally{f.db.close();}
+});
+
+test('one keyboard shows Astra first, navigates back and cancels without applying',async t=>{
+  const f=setup();t.after(()=>f.db.close());
+  const base=f.snapshot.models[0];
+  f.snapshot.models=['gpt-6.1-terra','gpt-6.3-astra',...Array.from({length:9},(_,i)=>`gpt-5-${i}`)].map(modelId=>({...base,modelId}));
+  let rows:Array<Array<{label:string;token:string}>>=[];
+  const edits:Array<number|null>=[];
+  f.tg.modelMenu=async(_chat,_thread,id,_text,buttons)=>{edits.push(id);rows=buttons;};
+  f.state.receive('11',msg(1));await f.actions.runOnce();
+  assert.equal(rows[0][0].label,'GPT-6.3 Astra');assert.equal(rows.flat().length,12);
+  let id=1;
+  for(const name of ['GPT-6.3 Astra','← Back','Cancel']) {
+    const cb=tap(++id,rows.flat().find(b=>b.label===name)!.token);
+    cb.callback_query!.message!.message_id=42;
+    f.state.receive('11',cb);await f.actions.runOnce();
+  }
+  assert.deepEqual(edits,[null,42,42,42]);assert.equal(rows.length,0);assert.equal(f.posts,0);
 });

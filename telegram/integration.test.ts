@@ -232,10 +232,10 @@ test('null-selection recovery permits /model despite an unadmitted turn and then
   const tap=(update_id:number,token:string)=>s.receive('11',{update_id,callback_query:{from:{id:12},message:{chat:{id:12,type:'private'},message_thread_id:21},data:token}});
   msg(1,'hello');await assert.rejects(bridge.dispatchOnce());assert.equal(s.localQueued(binding,1),1);
   assert.match(String(db.prepare("SELECT text FROM telegram_outbox WHERE source='dispatch-wait/11/1'").get()?.text),/\/model/);
-  msg(2,'/model');await actions.runOnce();assert.match(pickerText,/Current: none/);
-  tap(3,buttons.find(b=>b.label==='faux/faux-1')!.token);await actions.runOnce();
-  tap(4,buttons.find(b=>b.label==='off')!.token);await actions.runOnce();
-  assert.match(String(db.prepare("SELECT text FROM telegram_outbox WHERE source='model/11/4'").get()?.text),/changed in place/);
+  msg(2,'/model');await actions.runOnce();assert.match(pickerText,/Current: None/);
+  tap(3,buttons.find(b=>b.label==='faux-1')!.token);await actions.runOnce();
+  tap(4,buttons.find(b=>b.label==='Off')!.token);await actions.runOnce();
+  assert.match(String(db.prepare("SELECT text FROM telegram_outbox WHERE source='model/11/4'").get()?.text),/✓/);
   assert.deepEqual((await meter.modelPicker(p.id,p.conduit.id)).selection,{model:{provider:'faux',modelId:'faux-1'},thinkingLevel:'off'});
   await bridge.dispatchOnce();assert.equal(db.prepare('SELECT state FROM telegram_requests WHERE update_id=1').get()?.state,'accepted');
 });
@@ -247,9 +247,9 @@ test('fixture daemon model picker applies in place and fences busy, CAS, unavail
   const actions=new ModelControls(s,meter,tg,'11');const command=(update_id:number)=>s.receive('11',{update_id,message:{from:{id:12},chat:{id:12,type:'private'},message_thread_id:21,is_topic_message:true,text:'/model'}});
   const tap=(update_id:number,token:string)=>s.receive('11',{update_id,callback_query:{from:{id:12},message:{chat:{id:12,type:'private'},message_thread_id:21},data:token}});
   const before=await meter.modelPicker(p.id,p.conduit.id);assert.equal(before.supervisor,p.conduit.active);assert.ok(before.models.some(m=>m.provider==='faux'&&m.modelId==='faux-2'));
-  command(1);await actions.runOnce();assert.ok(buttons.some(b=>b.label==='faux/faux-2'));tap(2,buttons.find(b=>b.label==='faux/faux-2')!.token);await actions.runOnce();assert.ok(buttons.some(b=>b.label==='high'));assert.ok(!buttons.some(b=>b.label==='xhigh'));tap(3,buttons.find(b=>b.label==='high')!.token);await actions.runOnce();
-  assert.match(String(db.prepare("SELECT text FROM telegram_outbox WHERE source='model/11/3'").get()?.text),/changed in place/);const after=await meter.modelPicker(p.id,p.conduit.id);assert.equal(after.supervisor,before.supervisor);assert.deepEqual(after.selection,{model:{provider:'faux',modelId:'faux-2'},thinkingLevel:'high'});
-  command(4);await actions.runOnce();tap(5,buttons.find(b=>b.label==='faux/faux-1')!.token);await actions.runOnce();const selectionStale=buttons.find(b=>b.label==='off')!.token;
+  command(1);await actions.runOnce();assert.ok(buttons.some(b=>b.label==='faux-2'));tap(2,buttons.find(b=>b.label==='faux-2')!.token);await actions.runOnce();assert.ok(buttons.some(b=>b.label==='High'));assert.ok(!buttons.some(b=>b.label==='xhigh'));tap(3,buttons.find(b=>b.label==='High')!.token);await actions.runOnce();
+  assert.match(String(db.prepare("SELECT text FROM telegram_outbox WHERE source='model/11/3'").get()?.text),/✓/);const after=await meter.modelPicker(p.id,p.conduit.id);assert.equal(after.supervisor,before.supervisor);assert.deepEqual(after.selection,{model:{provider:'faux',modelId:'faux-2'},thinkingLevel:'high'});
+  command(4);await actions.runOnce();tap(5,buttons.find(b=>b.label==='faux-1')!.token);await actions.runOnce();const selectionStale=buttons.find(b=>b.label==='Off')!.token;
   await meter.changeConduitModel(p.id,{conduit:p.conduit.id,supervisor:before.supervisor,expected:after.selection,model:{provider:'faux',modelId:'faux-1'},thinkingLevel:'off'});
   tap(6,selectionStale);await actions.runOnce();assert.match(String(db.prepare("SELECT text FROM telegram_outbox WHERE source='model/11/6'").get()?.text),/selection changed elsewhere/);
   const current=await meter.modelPicker(p.id,p.conduit.id);

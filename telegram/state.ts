@@ -407,7 +407,24 @@ export class TelegramState {
         const match = /^\/new(?:@[A-Za-z0-9_]+)?\s+([^\r\n]+)$/.exec(text);
         const name = match?.[1].trim();
         if (name && name.length <= 80 && !/[\u0000-\u001f]/.test(name)) {
-          this.db.prepare("INSERT OR IGNORE INTO telegram_new_jobs(bot,update_id,chat,name,state,thread) VALUES(?,?,?,?,'pending',?)").run(bot,update.update_id,String(m.chat!.id),name,m.message_thread_id?.toString() ?? null);
+          // Telegram can create a private topic for the command itself. Only
+          // reuse a topic independently observed from its creation event.
+          const thread = m.message_thread_id?.toString() ?? null;
+          const observed = topic && this.db.prepare(`SELECT state FROM telegram_manual_topics
+            WHERE bot=? AND owner=? AND chat=? AND thread=? AND NOT EXISTS
+            (SELECT 1 FROM telegram_bindings WHERE bot=? AND chat=? AND thread=?)`)
+            .get(bot,row.owner,row.chat,thread,bot,row.chat,thread);
+          if (observed) {
+            // An explicit command replaces any outstanding offer. Never turn
+            // another command during creation into a second provisioning job.
+            this.db.prepare(`UPDATE telegram_manual_topics SET state='confirmed', name=?, token=NULL, expires=NULL, retry_at=0
+              WHERE bot=? AND owner=? AND chat=? AND thread=?
+              AND state IN ('observed','offer_pending','offer_sending','offered','expired','offer_uncertain')`)
+              .run(name,bot,row.owner,row.chat,thread);
+          } else {
+            this.db.prepare("INSERT OR IGNORE INTO telegram_new_jobs(bot,update_id,chat,name,state,thread) VALUES(?,?,?,?,'pending',?)")
+              .run(bot,update.update_id,row.chat,name,thread);
+          }
           accepted = true;
         }
       }

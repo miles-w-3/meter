@@ -148,3 +148,24 @@ test('local creation review records attestation and never replays a create itsel
  assert.equal(s.hasUnresolvedCreateName('11','example'),true);assert.ok(s.resolveCreation('11','new','1'));assert.equal(s.hasUnresolvedCreateName('11','EXAMPLE'),false);assert.equal(s.pendingNewJobs('11').length,0);assert.equal(s.resolveCreation('11','new','1'),false);
  }finally{db.close();}
 });
+
+test('/new in an auto-created private topic binds the original thread without another prompt', async t => {
+  const {db,s}=fixture(); t.after(()=>db.close());
+  const edits:string[]=[];
+  let creates=0;
+  const meter={
+    async createConduit(name:string){assert.equal(name,'Finance');creates++;return {project,conduit:'10000000-0000-4000-8000-000000000003'};},
+    async describeConduit(){return {replyHead:0};}, async outcomeHead(){return 0;}
+  } as unknown as MeterClient;
+  const transport={async editForumTopic(chat:string,thread:string,name:string){edits.push(`${chat}/${thread}/${name}`);}} as unknown as TelegramTransport;
+  const actions=new MobileActions(s,transport,'11',meter);
+  s.receive('11',service(1,918));
+  s.receive('11',text(2,918,'/new Finance'));
+  s.receive('11',text(3,918,'/new Finance'));
+  await actions.runOnce(); await actions.runOnce();
+  assert.equal(creates,1);
+  assert.deepEqual(edits,['12/918/Finance']);
+  assert.equal(s.pendingNewJobs('11').length,0);
+  s.receive('11',text(4,918,'hello'));
+  assert.deepEqual(s.work('11').map(item=>item.text),['hello']);
+});

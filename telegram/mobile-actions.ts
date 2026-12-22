@@ -36,6 +36,12 @@ export class MobileActions {
           const {replyHead}=await this.meter.describeConduit(job.project,job.conduit,null);
           const cursor=await this.meter.outcomeHead(job.project);
           this.state.bindManual(this.bot,job.chat,job.thread,cursor,replyHead);
+          // Explicit /new has no confirmation token. A cosmetic rename failure
+          // must not undo a successful binding or retry Conduit creation.
+          if (job.token === null) {
+            try { await this.telegram.editForumTopic(job.chat,job.thread,job.name); }
+            catch { /* Telegram may already have the requested title. */ }
+          }
         }
       } catch(error) { this.state.failManual(this.bot,job.chat,job.thread,from==='confirmed' ? error instanceof MeterApiError && ['project_name_exists','project_exists'].includes(error.code) ? 'create_rejected' : 'create_unknown' : 'bind_failed'); }
     }

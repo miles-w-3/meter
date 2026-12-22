@@ -23,7 +23,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { createBashTool, createEditTool, createReadTool, createWriteTool } from "@earendil-works/pi-durable/tools";
 import { createHash } from "node:crypto";
 import type { z } from "zod";
-import type { submitInput } from "../contracts/schemas.ts";
+import type { ImageAttachment, submitInput } from "../contracts/schemas.ts";
 
 import type { WebSearch } from "./tools/web-search.ts";
 import { webFetchTool } from "./tools/web-fetch.ts";
@@ -36,7 +36,8 @@ const tool = (name: string, args: Parameters<typeof fauxToolCall>[1]) =>
   fauxAssistantMessage([fauxToolCall(name, args, { id: "fixture_" + name })], { stopReason: "toolUse" });
 
 function fixtureProvider() {
-  const faux = fauxProvider({ tokensPerSecond: 120, tokenSize: { min: 4, max: 4 } });
+  const faux = fauxProvider({ tokensPerSecond: 120, tokenSize: { min: 4, max: 4 },
+    ...(process.env.PI_FIXTURE_MODEL_PICKER==='1' ? {models:[{id:'faux-1',reasoning:false},{id:'faux-2',reasoning:true}]} : {}) });
   faux.setResponses(Array.from({ length: 4096 }, (): FauxResponseFactory => (request) => {
     const lastUser = request.messages.findLastIndex((message) => message.role === "user");
     const messages = request.messages.slice(lastUser);
@@ -301,6 +302,18 @@ const receipts = defineDocFamily({
   checkpointWhen: () => true,
 });
 
+export function userContent(content: string, images?: ImageAttachment[]) {
+  if (!images?.length) return content;
+  return [...(content.trim() ? [{ type: "text" as const, text: content }] : []),
+    ...images.map(image => ({ type: "image" as const, ...image }))];
+}
+
+function userImages(block: {type: string; mimeType?: string; data?: string}): ImageAttachment[] {
+  if (block.type !== "image" || typeof block.data !== "string" ||
+      (block.mimeType !== "image/png" && block.mimeType !== "image/jpeg")) return [];
+  return [{data: block.data, mimeType: block.mimeType}];
+}
+
 export async function admit(conversation: Conversation, input: z.infer<typeof submitInput>, validate?: () => Promise<void>, onAdmit?: ConversationInit) {
   const fingerprint = createHash("sha256").update(JSON.stringify(
     input.images?.length ? [input.mode, input.content, input.images] : [input.mode, input.content]
@@ -312,10 +325,7 @@ export async function admit(conversation: Conversation, input: z.infer<typeof su
       await onAdmit?.(tx, conversation.id);
       const submission = await conversation.submit(tx, {
         type: "input", requestId: input.requestId,
-        content: input.images?.length
-          ? [...(input.content.trim() ? [{ type: "text" as const, text: input.content }] : []),
-            ...input.images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }))]
-          : input.content,
+        content: userContent(input.content, input.images),
         whenBusy: input.mode === "prompt" ? "reject" : input.mode === "steer" ? "steer" : "followUp",
         whenIdle: input.mode === "steer" ? "reject" : undefined,
       });
@@ -332,12 +342,12 @@ const forkOperations = defineDocFamily({
   checkpointWhen: () => true,
 });
 
-function forkFingerprint(attached: string, parent: string, at: string, input: { content: string; images?: { data: string; mimeType: "image/png" }[] }) {
+function forkFingerprint(attached: string, parent: string, at: string, input: { content: string; images?: ImageAttachment[] }) {
   return createHash("sha256").update(JSON.stringify([attached, parent, at, "prompt", input.content, input.images ?? []])).digest("hex");
 }
 
 // Only a durably admitted request may clear a pending layout operation.
-export async function completedFork(harness: DurableHarness, attached: Conversation, parentId: string, at: string, input: { requestId: string; content: string; images?: { data: string; mimeType: "image/png" }[] }, destination: string) {
+export async function completedFork(harness: DurableHarness, attached: Conversation, parentId: string, at: string, input: { requestId: string; content: string; images?: ImageAttachment[] }, destination: string) {
   return harness.commit(async (tx) => {
     const operation = await tx.doc(forkOperations, input.requestId, input.requestId);
     if (operation.conversationId !== destination || operation.fingerprint !== forkFingerprint(String(attached.id), parentId, at, input)) return false;
@@ -392,7 +402,7 @@ export async function forkAndAdmit(harness: DurableHarness, attached: Conversati
 const recalls = defineDocFamily({
   kind: "workspace.queue-recall", scope: "conversation", family: true, version: 1,
   history: "latest", fork: "initial",
-  initial: (_key) => ({ content: "", images: [] as { data: string; mimeType: "image/png" }[], recalled: false as boolean, clearedAfter: 0 }),
+  initial: (_key) => ({ content: "", images: [] as ImageAttachment[], recalled: false as boolean, clearedAfter: 0 }),
   checkpointWhen: () => true,
 });
 
@@ -407,7 +417,7 @@ export async function recallQueued(conversation: Conversation, submission: strin
     if (item.mode === "write" || item.entry?.kind === "meter.background" || item.entry?.kind === "meter.schedule") return undefined;
     const blocks = typeof item.content === "string" ? [] : item.content;
     saved.content = typeof item.content === "string" ? item.content : blocks.flatMap((block) => block.type === "text" ? [block.text] : []).join("\n");
-    saved.images = blocks.flatMap((block) => block.type === "image" && block.mimeType === "image/png" ? [{ data: block.data, mimeType: "image/png" as const }] : []);
+    saved.images = blocks.flatMap(userImages);
     saved.recalled = true;
     for (let i = inbox.items.length - 1; i >= index; i--) {
       const removed = inbox.items[i];
@@ -442,6 +452,14 @@ export async function abortTarget(harness: Harness, conversation: Conversation, 
 
 const clip = (text: string, limit = 12_000) =>
   text.length > limit ? text.slice(0, limit) + "\n[output truncated]" : text;
+
+export function assistantText(entry: EntryRecord) {
+  return (entry.model ?? []).flatMap(message => {
+    if (message.role !== "assistant") return [];
+    if (typeof message.content === "string") return [message.content];
+    return message.content.flatMap(block => block.type === "text" ? [block.text] : []);
+  }).join("\n");
+}
 
 export function entryText(entry: EntryRecord) {
   if (entry.kind === "meter.conduit.outcomes") return JSON.stringify(entry.data ?? {});
@@ -515,7 +533,7 @@ export function entryUserMessage(entry: EntryRecord) {
 export function entryImages(entry: EntryRecord) {
   return (entry.model ?? []).flatMap((message) =>
     message.role === "user" && Array.isArray(message.content)
-      ? message.content.flatMap((block) => block.type === "image" && block.mimeType === "image/png" ? [{ data: block.data, mimeType: "image/png" as const }] : [])
+      ? message.content.flatMap(userImages)
       : []);
 }
 

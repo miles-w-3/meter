@@ -6,8 +6,10 @@ import { type ConversationInit } from "@earendil-works/pi-durable";
 import { supervisorExtension, prompt, type Command } from "./conduit-tools.ts";
 import { activate, register, type Group } from "./conduit-state.ts";
 import { mailbox, clip } from "./conduit-mail.ts";
-import { conduitCreate, conduitAction, conduitInboxRequest, conduitRequest } from "../contracts/schemas.ts";
+import { conduitCreate, conduitAction, conduitInboxRequest, conduitRequest, conduitStop, conduitModelChange } from "../contracts/schemas.ts";
 import { submitConduitRequest, conduitRequestResult } from "./conduit-requests.ts";
+import { inspectImage } from "../contracts/images.ts";
+import type { ImageAttachment } from "../contracts/schemas.ts";
 import { UtilityTitles } from "./utility.ts";
 import { utilitySettings } from "../contracts/schemas.ts";
 import { claudeProviderId, claudeSessionsBusy } from "./claude-code/session-guard.ts";
@@ -362,9 +364,9 @@ async function createSupervisor(input: z.infer<typeof conduitCreate>, previous?:
     },
   }, context);
   await projectBindings();
+  if (!previous && input.supervision === "automatic") mail.set(projectView(project).conduit!.id, "automatic");
   return projectView(project);
 }
-  if (!previous && input.supervision === "automatic") mail.set(projectView(project).conduit!.id, "automatic");
 
 async function state(id: string) {
   const c = await conversationFor(id);
@@ -372,7 +374,7 @@ async function state(id: string) {
   const inbox = await harness.snapshot(InboxDoc, c.id, context);
   const last = (await storage.scanSubmissions({ conversationId: c.id, order: "descending" }, 1, undefined, context)).items[0];
   return { ...await metadata(c), runId: live?.run && String(live.run.taskId), pending: inbox?.items.length ?? 0,
-    status: live?.run ? "running" : live?.runFailure ? "failed" : "idle",
+    status: live?.run ? "running" : live?.runFailure ? "failed" : "idle", failure: live?.runFailure?.reason,
     last: last && { submissionId: String(last.id), status: last.status, reason: last.reason, answer: last.answer && String(last.answer) } };
 }
 async function dispatch(caller: string, command: Command, signal?: AbortSignal): Promise<unknown> {
@@ -482,6 +484,38 @@ async function dispatch(caller: string, command: Command, signal?: AbortSignal):
       async () => checkModel(agent.model));
     return { submissionId };
   }));
+}
+
+async function changeSelection(conversation: Conversation, input: z.infer<typeof selectionChange>, binding?: {id: string; project: string}) {
+  await conversation.commit(async (tx) => {
+    if (binding) {
+      const group = (await tx.doc(register)).groups.find(g => g.id === binding.id && g.project === binding.project);
+      if (group?.lineage.at(-1)?.conversation !== String(conversation.id)) throw new Problem(409, "stale_conduit", "Conduit or supervisor changed");
+    }
+    const live = await tx.doc(LiveDoc, conversation.id);
+    const inbox = await tx.doc(InboxDoc, conversation.id);
+    if (live.run || inbox.items.length) throw new Problem(409, "busy", "Wait for the conversation and queued messages to finish");
+    const agent = await tx.doc(AgentDoc, conversation.id);
+    if ((agent.model?.provider ?? null) !== (input.expected.model?.provider ?? null) ||
+        (agent.model?.modelId ?? null) !== (input.expected.model?.modelId ?? null) ||
+        (agent.thinkingLevel ?? "off") !== input.expected.thinkingLevel) {
+      throw new Problem(409, "selection_conflict", "Model selection changed in another window");
+    }
+    agent.model = input.model;
+    agent.thinkingLevel = input.thinkingLevel;
+  }, context);
+}
+
+function checkMessage(selected: { provider: string; modelId: string } | undefined, images?: ImageAttachment[]) {
+  if (!selected) throw new Problem(409, "model_unconfigured", "Set a default model and create a new conversation");
+  const model = models.getModel(selected.provider, selected.modelId);
+  if (!model) throw new Problem(409, "model_unavailable", "The conversation's model is not in the current catalog");
+  if (!images?.length) return;
+  if (!model.input.includes("image")) throw new Problem(400, "vision_unsupported", "The selected model does not support image input");
+  for (const image of images) {
+    if (inspectImage(Buffer.from(image.data, "base64"))?.mimeType !== image.mimeType)
+      throw new Problem(400, "invalid_image", "Invalid image signature or dimensions");
+  }
 }
 
 function checkModel(selected?: { provider: string; modelId: string }) {
@@ -755,6 +789,86 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     const input = await parseBody(req, conduitCreate);
     return reply(res, 201, await withSessionGate(() => createSupervisor(input)));
   }
+  const conduitModel=url.pathname.match(/^\/v1\/conduits\/([a-f0-9-]+)\/model$/);
+  if (conduitModel && req.method==='GET') {
+    const expected=url.searchParams.get('conduit');
+    if(!expected || !/^[a-f0-9-]{36}$/i.test(expected)) throw new Problem(400,'invalid_conduit','Expected Conduit ID required');
+    const result=await withSessionGate(async()=>{
+      const g=group(conduitModel[1]);if(g.id!==expected) throw new Problem(409,'stale_conduit','Conduit changed');
+      if(models instanceof ModelRuntime) {await models.refresh({allowNetwork:false});if(models.getError()) throw new Problem(500,'model_refresh_failed','Model inventory unavailable');}
+      const inventoryNow=await inventory();
+      const configured=new Set(inventoryNow.providers.filter(p=>p.status==='configured' && p.enabled!==false).map(p=>p.id));
+      const supervisor=g.lineage.at(-1)!.conversation,c=await conversationFor(supervisor),agent=await c.agent(context);
+      return {conduit:g.id,supervisor,selection:{model:agent.model??null,thinkingLevel:agent.thinkingLevel??'off'},models:inventoryNow.models.filter(m=>configured.has(m.provider) && m.thinkingLevels.length>0)};
+    });
+    return reply(res,200,result);
+  }
+  if (conduitModel && req.method==='PUT') {
+    const input=await parseBody(req,conduitModelChange);
+    const result=await withSessionGate(()=>control(input.supervisor,async()=>{
+      const g=group(conduitModel[1]);
+      if(g.id!==input.conduit || g.lineage.at(-1)?.conversation!==input.supervisor) throw new Problem(409,'stale_conduit','Conduit or supervisor changed');
+      if(models instanceof ModelRuntime) {await models.refresh({allowNetwork:false});if(models.getError()) throw new Problem(500,'model_refresh_failed','Model inventory unavailable');}
+      const inventoryNow=await inventory();
+      const configured=inventoryNow.providers.some(p=>p.id===input.model.provider && p.status==='configured' && p.enabled!==false);
+      const offered=inventoryNow.models.some(m=>m.provider===input.model.provider && m.modelId===input.model.modelId && m.thinkingLevels.includes(input.thinkingLevel));
+      if(!configured || !offered) throw new Problem(409,'model_unavailable','Model, credentials or thinking level unavailable');
+      validateSelection(input);
+      const c=await conversationFor(input.supervisor);
+      await changeSelection(c, input, {id: input.conduit, project: conduitModel[1]});
+      return metadata(c);
+    }));
+    return reply(res,200,result);
+  }
+  const inspect = url.pathname.match(/^\/v1\/conduits\/([a-f0-9-]+)\/inspect$/);
+  if (inspect && req.method==='GET') {
+    const expected=url.searchParams.get('conduit'),section=url.searchParams.get('section'),raw=url.searchParams.get('offset') ?? '0';
+    if (!expected || !/^[a-f0-9-]{36}$/i.test(expected) || !['context','workers','queue'].includes(section ?? '') || !/^(0|[1-9][0-9]{0,6})$/.test(raw) || Number(raw)>1000000) throw new Problem(400,'invalid_inspect','Invalid inspection parameters');
+    const offset=Number(raw),limit=10;
+    const result=await withSessionGate(async()=>{
+      const g=group(inspect[1]);
+      if (g.id!==expected) throw new Problem(409,'stale_conduit','Conduit changed');
+      const supervisor=g.lineage.at(-1)!.conversation;
+      const c=await conversationFor(supervisor);
+      if (section==='context') {
+        const active=await c.context(context),agent=await c.agent(context);
+        const model=agent.model && models.getModel(agent.model.provider,agent.model.modelId);
+        return {section:'context',supervisor,tokens:contextTokens(active),window:model?.contextWindow ?? null,estimated:true};
+      }
+      if (section==='workers') {
+        const workers=g.workers.slice(offset,offset+limit);
+        const items=await Promise.all(workers.map(async w=>{const item=await state(w.id);return {id:w.id,status:item.status,pending:item.pending};}));
+        return {section:'workers',supervisor,total:g.workers.length,offset,more:offset+items.length<g.workers.length,items};
+      }
+      const inbox=await harness.snapshot(InboxDoc,c.id,context),all=inbox?.items ?? [];
+      const items=all.slice(offset,offset+limit).map(item=>({id:String(item.id),mode:String(item.mode)}));
+      return {section:'queue',supervisor,total:all.length,offset,more:offset+items.length<all.length,items};
+    });
+    return reply(res,200,result);
+  }
+  const runtime = url.pathname.match(/^\/v1\/conduits\/([a-f0-9-]+)\/runtime$/);
+  if (runtime && req.method === 'GET') {
+    const expected=url.searchParams.get('conduit');
+    if (!expected || !/^[a-f0-9-]{36}$/i.test(expected)) throw new Problem(400,'invalid_conduit','Expected Conduit ID required');
+    const result=await withSessionGate(async()=>{
+      const g=group(runtime[1]);
+      if (g.id!==expected) throw new Problem(409,'stale_conduit','Conduit changed');
+      const supervisor=g.lineage.at(-1)!.conversation;
+      const current=await state(supervisor);
+      return {conduit:g.id,supervisor,status:current.status,runId:current.runId,pending:current.pending,failure:current.failure,lastStatus:current.last?.status,lastReason:current.last?.reason};
+    });
+    return reply(res,200,result);
+  }
+  if (runtime && req.method === 'POST') {
+    const input=await parseBody(req,conduitStop);
+    await withSessionGate(()=>control(input.supervisor,async()=>{
+      const g=group(runtime[1]);
+      if (g.id!==input.conduit || g.lineage.at(-1)?.conversation!==input.supervisor) throw new Problem(409,'stale_conduit','Conduit or supervisor changed');
+      const c=await conversationFor(input.supervisor);
+      if (!await abortTarget(harness,c,input.target)) throw new Problem(409,'stale_run','The active run changed');
+    }));
+    return reply(res,200,{stopped:true});
+  }
   const conduitOutcomes = url.pathname.match(/^\/v1\/conduits\/([a-f0-9-]+)\/schedule-outcomes$/);
   if (conduitOutcomes && req.method === "GET") {
     const g = group(conduitOutcomes[1]);
@@ -765,12 +879,13 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   }
   const conduitRequests = url.pathname.match(/^\/v1\/conduits\/([a-f0-9-]+)\/requests$/);
   if (conduitRequests && req.method === "POST") {
-    const input = await parseBody(req, conduitRequest);
+    const input = await parseBody(req, conduitRequest, 11_300_000);
     const result = await withSessionGate(async () => {
       const g = group(conduitRequests[1]);
       const c = await conversationFor(g.lineage.at(-1)!.conversation);
-      const agent = await c.agent(context);
-      return submitConduitRequest(c, g.id, input.requestId, input.content, async () => checkModel(agent.model));
+      return submitConduitRequest(c, g.id, input.requestId, input.content, async selected => {
+        checkMessage(selected, input.images);
+      }, input.images);
     });
     return reply(res, 202, result);
   }
@@ -783,12 +898,21 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     return reply(res, 200, result);
   }
   const conduit = url.pathname.match(/^\/v1\/conduits\/([a-f0-9-]+)$/);
-  if (conduit && req.method === "GET") return reply(res, 200, projectView(conduit[1]));
+  if (conduit && req.method === "GET") {
+    const view = projectView(conduit[1]);
+    const after = url.searchParams.get("repliesAfter");
+    if (after === null) return reply(res, 200, view);
+    const id = view.conduit!.id;
+    if (after === "head") return reply(res, 200, { ...view, replyHead: mail.replyHead(id) });
+    if (!/^(0|[1-9][0-9]*)$/.test(after) || !Number.isSafeInteger(Number(after)))
+      throw new Problem(400, "invalid_cursor", "Invalid supervisor reply cursor");
+    return reply(res, 200, { ...view, replies: await mail.replies(id, Number(after)) });
+  }
   if (url.pathname === "/v1/conduits" && req.method === "PUT") {
-    const { projectId, action, expected } = await parseBody(req, conduitAction);
+    const { projectId, action, expected, expectedConduit } = await parseBody(req, conduitAction);
     return reply(res, 200, await withSessionGate(() => control(expected, async () => {
       const g = activeGroup(expected);
-      if (g.project !== projectId) throw new NavigationBusy("Project changed");
+      if (g.project !== projectId || (expectedConduit && expectedConduit !== g.id)) throw new NavigationBusy("Project or Conduit changed");
       if (action === "replace") {
         if (previewing(g, true) || !await mail.reconcile(g.id, expected)) throw new NavigationBusy("Finish the current send first");
         return createSupervisor({ name: projectView(projectId).name }, g);
@@ -960,8 +1084,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       return forkAndAdmit(harness, attached, parent, at, {
         requestId: input.requestId, mode: "prompt", content: input.content, images: input.images,
       }, async () => {
-        if (!agent.model) throw new Problem(409, "model_unconfigured", "Set a default model and create a new conversation");
-        if (!models.getModel(agent.model.provider, agent.model.modelId)) throw new Problem(409, "model_unavailable", "The conversation's model is not in the current catalog");
+        checkMessage(agent.model, input.images);
       }, g ? (tx, id) => activate(tx, g.project, forkPath[1], id, {
         request: input.requestId, parent: input.parentConversationId, at: input.at,
       }) : workerInit(project), g ? async (tx, id) => {
@@ -1096,19 +1219,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       validateSelection(input);
       const updated = await control(match[1], async () => {
         writable(match[1]);
-        await conversation.commit(async (tx) => {
-          const live = await tx.doc(LiveDoc, conversation.id);
-          const inbox = await tx.doc(InboxDoc, conversation.id);
-          if (live.run || inbox.items.length) throw new Problem(409, "busy", "Wait for the conversation and queued messages to finish");
-          const agent = await tx.doc(AgentDoc, conversation.id);
-          if ((agent.model?.provider ?? null) !== (input.expected.model?.provider ?? null) ||
-              (agent.model?.modelId ?? null) !== (input.expected.model?.modelId ?? null) ||
-              (agent.thinkingLevel ?? "off") !== input.expected.thinkingLevel) {
-            throw new Problem(409, "selection_conflict", "Model selection changed in another window");
-          }
-          agent.model = input.model;
-          agent.thinkingLevel = input.thinkingLevel;
-        }, context);
+        await changeSelection(conversation, input);
         return metadata(conversation);
       });
       return reply(res, 200, updated);
@@ -1122,8 +1233,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
         let accepted = false;
         try {
           const receipt = await admit(conversation, input, async () => {
-            if (!agent.model) throw new Problem(409, "model_unconfigured", "Set a default model and create a new conversation");
-            if (!models.getModel(agent.model.provider, agent.model.modelId)) throw new Problem(409, "model_unavailable", "The conversation's model is not in the current catalog");
+            checkMessage(agent.model, input.images);
           });
           accepted = true;
           return receipt;

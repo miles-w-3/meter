@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"image"
+	_ "image/jpeg" // Register JPEG for transcript thumbnails.
 
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"

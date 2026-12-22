@@ -1,3 +1,4 @@
+import { assistantText } from "./durable.ts";
 import { randomUUID } from "node:crypto";
 import type { z } from "zod";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -452,7 +453,7 @@ export function scheduler(host: Host) {
         if (!submission || String(submission.conversationId) !== run.conversation || !submission.answer) throw new Error("Schedule outcome answer unavailable");
         const entry = await storage.entry(submission.answer,context);
         if (!entry) throw new Error("Schedule outcome answer unavailable");
-        answer = (entry.entry.model ?? []).flatMap(m => m.role !== "assistant" ? [] : typeof m.content === "string" ? [m.content] : m.content.flatMap(b => b.type === "text" ? [b.text] : [])).join("\n");
+        answer = assistantText(entry.entry);
       }
       events.push({ cursor: Number(row.seq), ...run, ...(answer === undefined ? {} : { answer }) });
     }

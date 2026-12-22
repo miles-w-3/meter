@@ -125,8 +125,10 @@ export const createInput = z.strictObject({ cwd, projectId: z.uuid().optional(),
 export const conversation = z.object({ id: opaque, cwd: z.string(), model: z.string(), selection: selection.optional(), title: z.string().optional(), titlePending: z.boolean().optional(), lastActivity: z.number().int().nonnegative().optional(), projectId: z.uuid().optional() }).meta({ id: "Conversation" });
 export const imageAttachment = z.strictObject({
   data: z.string().min(4).max(2_796_204).regex(/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/),
-  mimeType: z.literal("image/png"),
+  mimeType: z.enum(["image/png", "image/jpeg"]),
 }).meta({ id: "ImageAttachment" });
+
+export type ImageAttachment = z.infer<typeof imageAttachment>;
 
 export const submitInput = z.strictObject({
   requestId: opaque,
@@ -142,6 +144,15 @@ export const forkReceipt = z.object({ conversationId: opaque, submissionId: opaq
 export const recalledMessage = z.object({ content: z.string(), images: z.array(imageAttachment), clearedAfter: z.number().int().nonnegative() }).meta({ id: "RecalledMessage" });
 export const userMessage = z.object({ content: z.string(), images: z.array(imageAttachment) }).meta({ id: "UserMessage" });
 export const receipt = z.object({ submissionId: opaque }).meta({ id: "Receipt" });
+export const conduitInspect = z.discriminatedUnion('section',[
+  z.object({section:z.literal('context'),supervisor:opaque,tokens:z.int().nonnegative(),window:z.int().positive().nullable(),estimated:z.literal(true)}),
+  z.object({section:z.literal('workers'),supervisor:opaque,total:z.int().nonnegative(),offset:z.int().nonnegative(),more:z.boolean(),items:z.array(z.object({id:opaque,status:z.enum(['running','idle','failed']),pending:z.int().nonnegative()}))}),
+  z.object({section:z.literal('queue'),supervisor:opaque,total:z.int().nonnegative(),offset:z.int().nonnegative(),more:z.boolean(),items:z.array(z.object({id:opaque,mode:z.string()}))}),
+]);
+export const conduitModelChange = selectionChange.extend({conduit:z.uuid(),supervisor:z.string().regex(/^[1-9][0-9]*$/)}).meta({id:'ConduitModelChange'});
+export const conduitModelPicker = z.object({conduit:z.uuid(),supervisor:z.string().regex(/^[1-9][0-9]*$/),selection,models:modelInventory.shape.models}).meta({id:'ConduitModelPicker'});
+export const conduitRuntime = z.object({ conduit: z.uuid(), supervisor: z.string().regex(/^[1-9][0-9]*$/), status: z.enum(['idle','running','failed']), runId: z.string().min(1).optional(), pending: z.int().nonnegative(), failure: z.string().optional(), lastStatus: z.string().optional(), lastReason: z.string().optional() });
+export const conduitStop = z.strictObject({ conduit: z.uuid(), supervisor: z.string().regex(/^[1-9][0-9]*$/), target: z.string().min(1).max(200) });
 export const abortInput = z.strictObject({ target: opaque }).meta({ id: "AbortInput" });
 export const problem = z.object({ code: z.string(), message: z.string() }).meta({ id: "Problem" });
 const transcriptBlock = z.object({ type: z.enum(["text", "thinking"]), text: z.string() }).meta({ id: "TranscriptBlock" });
@@ -219,11 +230,12 @@ export const conversationFrame = z.discriminatedUnion("type", [conversationSnaps
 export const projectInput = z.strictObject({ cwd: z.string().min(1).max(4096), name: z.string().trim().min(1).max(80) }).meta({ id: "ProjectInput" });
 export const projectRenameInput = z.strictObject({ name: z.string().trim().min(1).max(80) }).meta({ id: "ProjectRenameInput" });
 export const conduitCreate = z.strictObject({ name: z.string().trim().min(1).max(80), supervision: z.enum(["manual", "automatic"]).optional(), selection: selectionInput.optional() }).meta({ id: "ConduitCreate" });
-export const conduitRequest = z.strictObject({ requestId: opaque, content: z.string().trim().min(1).max(32000) }).meta({ id: "ConduitRequest" });
+export const conduitRequest = z.strictObject({ requestId: opaque, content: z.string().trim().max(32000), images: z.array(imageAttachment).max(4).optional() })
+  .refine(value => value.content.length > 0 || (value.images?.length ?? 0) > 0).meta({ id: "ConduitRequest" });
 export const conduitRequestReceipt = z.object({ conversation: opaque, submission: opaque }).meta({ id: "ConduitRequestReceipt" });
-export const conduitRequestResult = conduitRequestReceipt.extend({ status: z.string(), reason: z.string(), answer: z.string().optional() }).meta({ id: "ConduitRequestResult" });
+export const conduitRequestResult = conduitRequestReceipt.extend({ status: z.string(), reason: z.string(), answer: z.string().optional(), progress: z.object({run:opaque,attempt:z.int().nonnegative(),text:z.string()}).optional() }).meta({ id: "ConduitRequestResult" });
 export const conduitAction = z.strictObject({
-  projectId: z.uuid(), expected: opaque, action: z.enum(["manual", "automatic", "process", "replace"]),
+  projectId: z.uuid(), expected: opaque, expectedConduit: z.uuid().optional(), action: z.enum(["manual", "automatic", "process", "replace"]),
 }).meta({ id: "ConduitAction" });
 export const conduitInboxRequest = z.strictObject({
   projectId: z.uuid(), expected: opaque, action: z.enum(["list", "dismiss", "process"]),

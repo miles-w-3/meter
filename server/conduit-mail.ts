@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { LiveDoc, type LiveState, type Harness } from "@earendil-works/pi-durable";
-import type { ConversationId, Cursor, JsonObject, Storage, SubmissionId, SubmissionRecord } from "@earendil-works/pi-durable";
+import type { EntryId, ConversationId, Cursor, JsonObject, Storage, SubmissionId, SubmissionRecord } from "@earendil-works/pi-durable";
 import type { BackgroundJob } from "./background-jobs.ts";
-import { entryText } from "./durable.ts";
+import { assistantText, entryText } from "./durable.ts";
 
 export function clip(text: string, offset = 0, limit = 12000) {
   return { text: text.slice(offset, offset + limit), offset, truncated: offset + limit < text.length };
@@ -18,6 +18,9 @@ export function mailbox(db: DatabaseSync, storage: Storage, harness: Harness) {
       event TEXT PRIMARY KEY, owner TEXT, source TEXT, kind TEXT, received INTEGER,
       evidence TEXT, body TEXT, batch TEXT, recipient TEXT, processed INTEGER);
     CREATE INDEX IF NOT EXISTS pending_outcomes ON outcomes(owner,processed,received);
+    CREATE TABLE IF NOT EXISTS supervisor_replies(
+      seq INTEGER PRIMARY KEY, owner TEXT NOT NULL, answer INTEGER NOT NULL UNIQUE);
+    CREATE INDEX IF NOT EXISTS replies_by_owner ON supervisor_replies(owner,seq);
     CREATE TABLE IF NOT EXISTS conduit_jobs(id TEXT PRIMARY KEY, owner TEXT, source TEXT, label TEXT);
     CREATE TABLE IF NOT EXISTS failed_runs(submission INTEGER PRIMARY KEY, run INTEGER);
     CREATE TABLE IF NOT EXISTS scanned(source TEXT PRIMARY KEY, high INTEGER);
@@ -135,6 +138,11 @@ export function mailbox(db: DatabaseSync, storage: Storage, harness: Harness) {
     const receipt = await storage.submissionByRequest(Number(row.recipient) as ConversationId, String(row.batch), context);
     if (receipt?.status === "queued" || receipt?.status === "placed") return false;
     if (receipt?.status === "done" && active === row.recipient) {
+      // Only index completed automatic turns. Store the final entry reference, not
+      // a copy of the conversation. A replay after a crash is idempotent.
+      if (receipt.answer && String(row.batch).startsWith("auto/")) {
+        db.prepare("INSERT OR IGNORE INTO supervisor_replies(owner,answer) VALUES(?,?)").run(owner, Number(receipt.answer));
+      }
       db.prepare("UPDATE outcomes SET processed=? WHERE batch=?").run(Date.now(), row.batch);
     } else {
       // Avoid a hot retry loop without changing the selected supervision mode.
@@ -153,7 +161,7 @@ export function mailbox(db: DatabaseSync, storage: Storage, harness: Harness) {
       if (!ready) return false;
     }
     if (events) selected(owner, events, 8);
-    const batch = randomUUID();
+    const batch = manual ? randomUUID() : `auto/${randomUUID()}`;
     const items = events ? events.map(event => {
       const row = db.prepare("SELECT event,source,received,kind,evidence,substr(body,1,1201) AS preview FROM outcomes WHERE owner=? AND event=?").get(owner, event)!;
       const { evidence, preview, ...rest } = row;
@@ -177,5 +185,16 @@ export function mailbox(db: DatabaseSync, storage: Storage, harness: Harness) {
       throw error;
     }
   }
-  return { info, set, collect, pending, list, dismiss, deliver, reconcile, job, rememberFailure };
+  function replyHead(owner: string) {
+    return Number(db.prepare("SELECT COALESCE(MAX(seq),0) AS head FROM supervisor_replies WHERE owner=?").get(owner)!.head);
+  }
+  async function replies(owner: string, after: number) {
+    const rows = db.prepare("SELECT seq,answer FROM supervisor_replies WHERE owner=? AND seq>? ORDER BY seq LIMIT 8").all(owner, after);
+    return Promise.all(rows.map(async row => {
+      const entry = await storage.entry(Number(row.answer) as EntryId, context);
+      if (!entry) throw new Error("Supervisor answer unavailable");
+      return { cursor: Number(row.seq), text: assistantText(entry.entry) };
+    }));
+  }
+  return { replyHead, replies, info, set, collect, pending, list, dismiss, deliver, reconcile, job, rememberFailure };
 }

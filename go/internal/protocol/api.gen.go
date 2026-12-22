@@ -192,12 +192,15 @@ func (e DiffLayout) Valid() bool {
 
 // Defines values for ImageAttachmentMimeType.
 const (
-	Imagepng ImageAttachmentMimeType = "image/png"
+	Imagejpeg ImageAttachmentMimeType = "image/jpeg"
+	Imagepng  ImageAttachmentMimeType = "image/png"
 )
 
 // Valid indicates whether the value is a known member of the ImageAttachmentMimeType enum.
 func (e ImageAttachmentMimeType) Valid() bool {
 	switch e {
+	case Imagejpeg:
+		return true
 	case Imagepng:
 		return true
 	default:
@@ -949,9 +952,10 @@ type Catalog struct {
 
 // ConduitAction defines model for ConduitAction.
 type ConduitAction struct {
-	Action    ConduitActionAction `json:"action"`
-	Expected  string              `json:"expected"`
-	ProjectId openapi_types.UUID  `json:"projectId"`
+	Action          ConduitActionAction `json:"action"`
+	Expected        string              `json:"expected"`
+	ExpectedConduit *openapi_types.UUID `json:"expectedConduit,omitempty"`
+	ProjectId       openapi_types.UUID  `json:"projectId"`
 }
 
 // ConduitActionAction defines model for ConduitAction.Action.
@@ -1010,10 +1014,28 @@ type ConduitInfo struct {
 	Tab     openapi_types.UUID `json:"tab"`
 }
 
+// ConduitModelChange defines model for ConduitModelChange.
+type ConduitModelChange struct {
+	Conduit       openapi_types.UUID `json:"conduit"`
+	Expected      Selection          `json:"expected"`
+	Model         ModelRef           `json:"model"`
+	Supervisor    string             `json:"supervisor"`
+	ThinkingLevel ThinkingLevel      `json:"thinkingLevel"`
+}
+
+// ConduitModelPicker defines model for ConduitModelPicker.
+type ConduitModelPicker struct {
+	Conduit    openapi_types.UUID `json:"conduit"`
+	Models     []ModelInfo        `json:"models"`
+	Selection  Selection          `json:"selection"`
+	Supervisor string             `json:"supervisor"`
+}
+
 // ConduitRequest defines model for ConduitRequest.
 type ConduitRequest struct {
-	Content   string `json:"content"`
-	RequestId string `json:"requestId"`
+	Content   string             `json:"content"`
+	Images    *[]ImageAttachment `json:"images,omitempty"`
+	RequestId string             `json:"requestId"`
 }
 
 // ConduitRequestReceipt defines model for ConduitRequestReceipt.
@@ -1026,9 +1048,14 @@ type ConduitRequestReceipt struct {
 type ConduitRequestResult struct {
 	Answer       *string `json:"answer,omitempty"`
 	Conversation string  `json:"conversation"`
-	Reason       string  `json:"reason"`
-	Status       string  `json:"status"`
-	Submission   string  `json:"submission"`
+	Progress     *struct {
+		Attempt int    `json:"attempt"`
+		Run     string `json:"run"`
+		Text    string `json:"text"`
+	} `json:"progress,omitempty"`
+	Reason     string `json:"reason"`
+	Status     string `json:"status"`
+	Submission string `json:"submission"`
 }
 
 // ContextBreakdown defines model for ContextBreakdown.

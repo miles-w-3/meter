@@ -52,3 +52,22 @@ test('dispatch failure provides one durable actionable notice without duplicatin
     const rows=db.prepare('SELECT text FROM telegram_outbox').all();assert.equal(rows.length,1);assert.match(String(rows[0].text),/retry safely/);assert.doesNotMatch(String(rows[0].text),/private transport/);assert.equal(s.work('11').length,1);
   }finally{db.close();}
 });
+
+test('feedback runs independently of a blocked processing stage and shutdown waits for it',async()=>{
+  const abort=new AbortController();let releaseStage!:()=>void,releaseFeedback!:()=>void,started!:()=>void;
+  const stageGate=new Promise<void>(r=>releaseStage=r), feedbackGate=new Promise<void>(r=>releaseFeedback=r), entered=new Promise<void>(r=>started=r);
+  let feedbackDone=false;
+  const runner=new RelayRunner(async signal=>{await new Promise<void>(r=>signal.addEventListener('abort',()=>r(),{once:true}));return 0;},[async()=>{await stageGate;}],()=>{},1,async()=>{started();await feedbackGate;feedbackDone=true;});
+  const run=runner.run(abort.signal);await entered;abort.abort();releaseStage();await Promise.resolve();assert.equal(feedbackDone,false);
+  releaseFeedback();await run;assert.equal(feedbackDone,true);
+});
+
+test('bridge notifies feedback only after successful admission',async()=>{
+ const db=new DatabaseSync(':memory:');try {
+  const state=new TelegramState(db),binding=state.bind('bot','chat','21','a');state.linkProject(binding,'10000000-0000-4000-8000-000000000001',0);state.accept('bot','chat','21',1,'hello');
+  let admitted=0, fail=true;
+  const meter={resolveConduit:async()=> '1',submitRequest:async()=>{if(fail)throw new Error('unknown');},requestResult:async()=>({status:'queued'})} as unknown as MeterClient;
+  const bridge=new Bridge(state,meter,'bot',undefined,undefined,id=>{assert.equal(id,binding);admitted++;});
+  await assert.rejects(bridge.dispatchOnce());assert.equal(admitted,0);fail=false;await bridge.dispatchOnce();assert.equal(admitted,1);
+ }finally{db.close();}
+});

@@ -59,3 +59,34 @@ test('inspection commands require owner, marked bound topic and support bounded 
   const output=db.prepare('SELECT text FROM telegram_outbox ORDER BY source').all().map(r=>String(r.text));assert.match(output[0],/Next: \/workers 1/);assert.match(output[1],/111: idle/);assert.match(output[2],/201: followUp/);assert.match(output[3],/estimated 42 tokens of 1000/);
  }finally{db.close();}
 });
+
+test('typing is topic-scoped and independent across running bindings, with prompt idle rechecks',async()=>{
+ const {db,state}=fixture();const original=Date.now;try {
+  let now=100000;Date.now=()=>now;
+  const other='10000000-0000-4000-8000-000000000003';const second=state.bind('11','12','22',other);state.linkProject(second,project,0);
+  let first=false,secondRunning=true;const sent:string[]=[];
+  const meter={runtime:async(_p:string,c:string)=>({...snapshot,status:(c===conduit?first:secondRunning)?'running':'idle'})} as unknown as MeterClient;
+  const c=new RuntimeControls(state,meter,{sendTyping:async(_chat:string,thread:string)=>{sent.push(thread);}} as unknown as TelegramTransport,'11');
+  await c.typingOnce();assert.deepEqual(sent,['22']);first=true;c.admitted(1);now+=500;await c.typingOnce();assert.deepEqual(sent,['22','21']);
+  secondRunning=false;now+=3000;await c.typingOnce();assert.deepEqual(sent,['22','21','21']);
+  state.revoke(second);now+=3000;await c.typingOnce();assert.deepEqual(sent,['22','21','21','21']);
+ }finally{Date.now=original;db.close();}
+});
+
+test('shutdown during runtime observation prevents new typing',async()=>{
+ const {db,state}=fixture();try {
+  let release!:()=>void,started!:()=>void;const gate=new Promise<void>(r=>release=r),entered=new Promise<void>(r=>started=r);let sent=0;
+  const c=new RuntimeControls(state,{runtime:async()=>{started();await gate;return snapshot;}} as unknown as MeterClient,{sendTyping:async()=>{sent++;}} as unknown as TelegramTransport,'11');
+  const abort=new AbortController();const pending=c.typingOnce(abort.signal);await entered;abort.abort();release();await pending;assert.equal(sent,0);
+ }finally{db.close();}
+});
+
+test('an older feedback read cannot overwrite a newer control observation',async()=>{
+ const {db,state}=fixture();try {
+  let release!:()=>void,started!:()=>void;const gate=new Promise<void>(r=>release=r),entered=new Promise<void>(r=>started=r);let reads=0,sent=0;
+  const meter={runtime:async()=>{if (++reads===1){started();await gate;return snapshot;}return {...snapshot,runId:'run-2'};}} as unknown as MeterClient;
+  const c=new RuntimeControls(state,meter,{sendTyping:async()=>{sent++;}} as unknown as TelegramTransport,'11');
+  const pending=c.typingOnce();await entered;state.receive('11',command(1,'/status'));await c.runOnce();release();await pending;
+  assert.equal(db.prepare('SELECT target FROM telegram_runtime_observations').get()?.target,'run-2');assert.equal(sent,0);
+ }finally{db.close();}
+});

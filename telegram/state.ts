@@ -1041,7 +1041,7 @@ export class TelegramState {
   }
   complete(bot: string, update: number, binding: number, revision: number, text: string) {
     this.atomic(()=>{
-      for (const [part,chunk] of splitTelegramText(text).entries()) this.enqueue(binding,revision,`request/${bot}/${update}`,part,chunk);
+      for (const [part,chunk] of splitTelegramText(text).filter(chunk=>chunk.trim()).entries()) this.enqueue(binding,revision,`request/${bot}/${update}`,part,chunk);
       this.db.prepare("INSERT INTO telegram_requests VALUES(?,?,'done') ON CONFLICT(bot,update_id) DO UPDATE SET state='done'").run(bot,update);
       this.db.prepare("UPDATE telegram_inbox SET text='' WHERE bot=? AND update_id=?").run(bot,update);
       this.db.prepare("DELETE FROM telegram_inbound_photos WHERE bot=? AND update_id=?").run(bot,update);
@@ -1053,7 +1053,7 @@ export class TelegramState {
     this.atomic(()=>{
       const row = this.db.prepare(`SELECT p.${column} AS cursor FROM telegram_projects p JOIN telegram_bindings b ON b.id=p.binding WHERE b.id=? AND b.revision=? AND b.active=1`).get(binding,revision);
       if (!row || (row.cursor !== null && cursor <= Number(row.cursor))) return;
-      if (text) for (const [part,chunk] of splitTelegramText(text).entries()) this.enqueue(binding,revision,source,part,chunk);
+      if (text) for (const [part,chunk] of splitTelegramText(text).filter(chunk=>chunk.trim()).entries()) this.enqueue(binding,revision,source,part,chunk);
       this.db.prepare(`UPDATE telegram_projects SET ${column}=? WHERE binding=?`).run(cursor,binding);
     });
   }

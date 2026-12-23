@@ -9,8 +9,9 @@ export class RelayRunner {
   private readonly stages: Array<() => Promise<unknown>>;
   private readonly report: (where: string) => void;
   private readonly interval: number;
-  constructor(poll: (signal: AbortSignal) => Promise<number>, stages: Array<() => Promise<unknown>>, report: (where: string) => void, interval=500) {
-    this.poll=poll;this.stages=stages;this.report=report;this.interval=interval;
+  private readonly feedback?: (signal: AbortSignal) => Promise<unknown>;
+  constructor(poll: (signal: AbortSignal) => Promise<number>, stages: Array<() => Promise<unknown>>, report: (where: string) => void, interval=500, feedback?: (signal: AbortSignal) => Promise<unknown>) {
+    this.poll=poll;this.stages=stages;this.report=report;this.interval=interval;this.feedback=feedback;
   }
   async run(signal: AbortSignal) {
     const wait=async (ms:number) => { try { await sleep(ms,undefined,{signal}); } catch { if (!signal.aborted) throw new Error("Relay wait failed"); } };
@@ -39,6 +40,14 @@ export class RelayRunner {
         if (!signal.aborted) await wait(this.interval);
       }
     };
-    await Promise.all([polling(),processing()]);
+    const feedback=async()=>{
+      let reported=false;
+      while (!signal.aborted && this.feedback) {
+        try { await this.feedback(signal); reported=false; }
+        catch { if (!reported && !signal.aborted) this.report("feedback"); reported=true; }
+        if (!signal.aborted) await wait(this.interval);
+      }
+    };
+    await Promise.all([polling(),processing(),feedback()]);
   }
 }

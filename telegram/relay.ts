@@ -29,6 +29,7 @@ export interface TelegramTransport {
   deleteForumTopic(chat: string, thread: string): Promise<void>;
   editForumTopic(chat: string, thread: string, name: string): Promise<void>;
   sendMessage(chat: string, thread: string, text: string): Promise<void>;
+  sendRichMessage?(chat: string, thread: string, text: string): Promise<void>;
   sendTyping?(chat: string, thread: string): Promise<void>;
 }
 
@@ -66,7 +67,11 @@ export class Relay {
     for (const item of await this.store.pending(this.bot)) {
       if (!await this.store.claim(item)) continue;
       try {
-        await this.telegram.sendMessage(item.chat, item.thread, item.text);
+        // These namespaces also contain some notices; the store currently has
+        // no separate assistant-output content kind.
+        if (/^(request|reply|schedule)\//.test(item.source) && this.telegram.sendRichMessage)
+          await this.telegram.sendRichMessage(item.chat, item.thread, item.text);
+        else await this.telegram.sendMessage(item.chat, item.thread, item.text);
       } catch (error) {
         // An explicit 429 is a rejected send; a timeout may have succeeded.
         if (error instanceof TelegramRateLimit) await this.store.rateLimited(item,error.retryAfter);
@@ -106,7 +111,11 @@ export class TelegramHttp implements TelegramTransport {
     try { json = await response.json() as typeof json; } catch { throw new Error("Invalid Telegram response"); }
     const retry = json.parameters?.retry_after;
     if ((response.status === 429 || json.error_code === 429) && typeof retry === "number" && Number.isFinite(retry) && retry > 0 && retry <= 86400) throw new TelegramRateLimit(retry);
-    if ((response.status===400 || json.error_code===400) && typeof json.description==='string' && /can't parse entities|cannot parse entities/i.test(json.description)) throw new TelegramEntityError();
+    // A second send is safe only after an explicit format/method rejection.
+    if (json.ok === false && response.status === json.error_code && typeof json.description === 'string' &&
+        (((method === 'sendRichMessage' || method === 'sendRichMessageDraft') && json.error_code === 404 && /^not found$/i.test(json.description.trim())) ||
+         (json.error_code === 400 && /can't parse entities|cannot parse entities/i.test(json.description)) ||
+         ((method === 'sendRichMessage' || method === 'sendRichMessageDraft') && json.error_code === 400 && /can't parse|cannot parse|invalid (?:rich message|markdown)/i.test(json.description)))) throw new TelegramEntityError();
     if (!response.ok || json.ok !== true || json.result === undefined) throw new Error(`Telegram ${method} failed`);
     return json.result;
   }
@@ -189,19 +198,33 @@ export class TelegramHttp implements TelegramTransport {
     if(!response.ok || json.ok!==true || !Number.isSafeInteger(json.result?.message_id) || json.result!.message_id!<=0) throw new Error('Telegram export rejected or outcome unknown');
     return json.result!.message_id!;
   }
-  // Drafts are transient plain text, never part of durable delivery. Bound the
-  // request separately so unsupported clients cannot stall final messages.
+  // All draft attempts share the same deadline, including the plain fallback.
   async sendMessageDraft(chat: string, thread: string, id: number, text: string) {
-    await this.call("sendMessageDraft", {chat_id:chat,message_thread_id:Number(thread),draft_id:id,text}, AbortSignal.timeout(2000));
-  }
-  async sendTyping(chat: string, thread: string) { await this.call("sendChatAction", {chat_id:chat,message_thread_id:Number(thread),action:"typing"}); }
-  async sendMessage(chat: string, thread: string, text: string) {
-    try { await this.call("sendMessage", { chat_id: chat, message_thread_id: Number(thread), text:telegramHtml(text), parse_mode:'HTML' }); }
-    catch(error) {
-      // An explicit parse error proves Telegram rejected the formatted message.
-      // Never send a fallback for an ambiguous transport error or a 429.
+    const target = {chat_id:chat,message_thread_id:Number(thread),draft_id:id};
+    const signal = AbortSignal.timeout(2000);
+    try { await this.call('sendRichMessageDraft', {...target,rich_message:{markdown:text}}, signal); }
+    catch (error) {
       if (!(error instanceof TelegramEntityError)) throw error;
-      await this.call("sendMessage", {chat_id:chat,message_thread_id:Number(thread),text});
+      await this.sendHtmlWithFallback('sendMessageDraft', target, text, signal);
+    }
+  }
+  async sendTyping(chat: string, thread: string) { await this.call("sendChatAction", {chat_id:chat,message_thread_id:Number(thread),action:"typing"}, AbortSignal.timeout(2000)); }
+  async sendMessage(chat: string, thread: string, text: string) {
+    await this.call('sendMessage', {chat_id:chat,message_thread_id:Number(thread),text});
+  }
+  private async sendHtmlWithFallback(method: string, target: object, text: string, signal?: AbortSignal) {
+    try { await this.call(method, {...target,text:telegramHtml(text),parse_mode:'HTML'}, signal); }
+    catch (error) {
+      if (!(error instanceof TelegramEntityError)) throw error;
+      await this.call(method, {...target,text}, signal);
+    }
+  }
+  async sendRichMessage(chat: string, thread: string, text: string) {
+    const target = {chat_id:chat,message_thread_id:Number(thread)};
+    try { await this.call('sendRichMessage', {...target,rich_message:{markdown:text}}); }
+    catch (error) {
+      if (!(error instanceof TelegramEntityError)) throw error;
+      await this.sendHtmlWithFallback('sendMessage', target, text);
     }
   }
 }

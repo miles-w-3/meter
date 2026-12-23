@@ -21,7 +21,8 @@ export class Bridge {
   private readonly bot: string;
   private readonly drafts?: Drafts;
   private readonly media?: {downloadMedia(fileId:string,kind:'photo'|'document'):Promise<Uint8Array>};
-  constructor(state: TelegramState, meter: MeterClient, bot: string, drafts?: Drafts, media?: {downloadMedia(fileId:string,kind:'photo'|'document'):Promise<Uint8Array>}) { this.state=state; this.meter=meter; this.bot=bot; this.drafts=drafts; this.media=media; }
+  private readonly onAdmission?: (binding:number)=>void;
+  constructor(state: TelegramState, meter: MeterClient, bot: string, drafts?: Drafts, media?: {downloadMedia(fileId:string,kind:'photo'|'document'):Promise<Uint8Array>}, onAdmission?: (binding:number)=>void) { this.onAdmission=onAdmission; this.state=state; this.meter=meter; this.bot=bot; this.drafts=drafts; this.media=media; }
   async connect(chat: string, thread: string, project: string, conduit: string) {
     this.state.assertOwnerChat(this.bot,chat);
     this.state.assertNoUnresolvedProvision(this.bot,conduit);
@@ -107,6 +108,7 @@ export class Bridge {
           continue;
         }
         this.state.markAccepted(item.bot,item.update_id);
+        this.onAdmission?.(item.binding);
       }
       const result = await this.meter.requestResult(item.project,key);
       if (!this.state.isActive(item.binding,item.revision)) continue;

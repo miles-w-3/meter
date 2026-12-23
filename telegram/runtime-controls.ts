@@ -6,6 +6,11 @@ import { TelegramState } from './state.ts';
 // the status read. Never replay an ambiguous POST. The backend fences both IDs.
 export class RuntimeControls {
   private nextTyping=new Map<number,number>();
+  private observations=new Map<number,number>();
+  private observationSerial=0;
+  private beginObservation(binding:number) { const serial=++this.observationSerial; this.observations.set(binding,serial); return serial; }
+  // Wake the shared feedback loop after confirmed admission, not for queued work.
+  admitted(binding:number) { this.nextTyping.delete(binding); }
   private readonly state:TelegramState; private readonly meter:MeterClient; private readonly telegram:TelegramTransport; private readonly bot:string;
   constructor(state:TelegramState,meter:MeterClient,telegram:TelegramTransport,bot:string) {this.state=state;this.meter=meter;this.telegram=telegram;this.bot=bot;}
   async runOnce() {
@@ -30,9 +35,10 @@ export class RuntimeControls {
           this.state.finishRuntime(this.bot,job.update_id,job.binding,job.revision,message);
           continue;
         }
+        const observation=this.beginObservation(job.binding);
         const current=await this.meter.runtime(job.project,job.conduit);
         if (!this.state.isActive(job.binding,job.revision)) continue;
-        this.state.observeRuntime(job.binding,job.revision,current.supervisor,current.status==='running' ? current.runId ?? null : null);
+        if (this.observations.get(job.binding)===observation) this.state.observeRuntime(job.binding,job.revision,current.supervisor,current.status==='running' ? current.runId ?? null : null);
         if (job.command==='replace') {
           if (this.state.replacementFenced(job.binding,job.revision)) {
             message='A previous replacement is still in flight or needs local review. Do not retry; review it locally.';
@@ -94,17 +100,23 @@ export class RuntimeControls {
       this.state.finishReplacement(this.bot,job.update_id,job.binding,job.revision,message,uncertain?'uncertain':'done');
     }
   }
-  // Called from the existing sequential runner, with no timer or detached task.
-  async typingOnce() {
+  // One shared feedback loop, independent of durable relay processing.
+  async typingOnce(signal?:AbortSignal) {
     const bindings=this.state.bindings(this.bot), active=new Set(bindings.map(b=>b.id));
     for (const key of this.nextTyping.keys()) if (!active.has(key)) this.nextTyping.delete(key);
+    for (const key of this.observations.keys()) if (!active.has(key)) this.observations.delete(key);
     for (const b of bindings) {
+      if (signal?.aborted) break;
       if ((this.nextTyping.get(b.id) ?? 0)>Date.now()) continue;
-      this.nextTyping.set(b.id,Date.now()+4000);
+      const due=Date.now()+4000;
+      this.nextTyping.set(b.id,due);
+      const observation=this.beginObservation(b.id);
       try {
         const runtime=await this.meter.runtime(b.project,b.conduit);
-        if (!this.state.isActive(b.id,b.revision)) continue;
+        if (signal?.aborted || !this.state.isActive(b.id,b.revision)) continue;
+        if (this.observations.get(b.id)!==observation) continue;
         this.state.observeRuntime(b.id,b.revision,runtime.supervisor,runtime.status==='running' ? runtime.runId ?? null : null);
+        if (runtime.status==='running' && this.nextTyping.get(b.id)===due) this.nextTyping.set(b.id,Date.now()+3000);
         if (runtime.status!=='running' || !this.telegram.sendTyping || !this.state.botRateReady(this.bot)) continue;
         // The binding read after await must match the original revision.
         const route=this.state.runtimeRoute(b.id,b.revision);

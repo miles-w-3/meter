@@ -134,10 +134,10 @@ try {
     const bot=String(me.id);
     const relay = new Relay(bot,state.store(),telegram);
     const meter = new MeterClient(socket);
-    const bridge = new Bridge(state,meter,bot,new Drafts(state,bot,telegram),telegram);
+    const runtime = new RuntimeControls(state,meter,telegram,bot);
+    const bridge = new Bridge(state,meter,bot,new Drafts(state,bot,telegram),telegram,binding=>runtime.admitted(binding));
     const controls = new Controls(state,meter,telegram,bot);
     const actions = new MobileActions(state,telegram,bot,meter);
-    const runtime = new RuntimeControls(state,meter,telegram,bot);
     const models = new ModelControls(state,meter,telegram,bot);
     // Other relay functions remain available when Linux exports are disabled or unsafe.
     const exportReader=await openExportReader(home).catch(()=>undefined);
@@ -149,8 +149,8 @@ try {
     try {
       await relay.connect();
       const runner=new RelayRunner(signal=>relay.pollOnce(signal),[
-        ()=>bridge.dispatchOnce(),()=>bridge.schedulesOnce(),()=>controls.runOnce(),()=>actions.runOnce(),()=>models.runOnce(),()=>runtime.runOnce(),()=>runtime.typingOnce(),()=>exports.runOnce(),()=>relay.deliverOnce(),
-      ],where=>console.error(`Relay ${where} failed; retrying. Inspect local connection and binding status.`));
+        ()=>bridge.dispatchOnce(),()=>bridge.schedulesOnce(),()=>controls.runOnce(),()=>actions.runOnce(),()=>models.runOnce(),()=>runtime.runOnce(),()=>exports.runOnce(),()=>relay.deliverOnce(),
+      ],where=>console.error(`Relay ${where} failed; retrying. Inspect local connection and binding status.`),500,signal=>runtime.typingOnce(signal));
       await runner.run(stopping.signal);
     } finally { process.off("SIGTERM",stop);process.off("SIGINT",stop);await exportReader?.close(); }
   } else throw new Error("Use setup, preview, provision, provision-status, creation-status, resolve-creation, resume-provision, repair-provision, cancel-provision, abandon-provision, replacement-status, resolve-replacement, pair, revoke, or run");

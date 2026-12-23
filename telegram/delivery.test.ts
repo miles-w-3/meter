@@ -64,23 +64,24 @@ test('splitting bounds UTF-16 and preserves scalars, graphemes and all content',
  assert.equal(chunks.join(''),text);assert.ok(chunks.every(chunk=>chunk.length<=3500));
  assert.ok(chunks.every(chunk=>!/[\uD800-\uDBFF]$/.test(chunk) && !/^[\uDC00-\uDFFF\u0301]/.test(chunk)));
 });
-test('explicit entity rejection falls back to plain text; ambiguous errors and 429 never fallback', {timeout:5000},async()=>{
+test('rich final fallback requires an explicit format rejection', {timeout:5000},async()=>{
  const original=globalThis.fetch;let mode:'entity'|'timeout'|'rate'='entity',calls:Array<any>=[];
  try {
-  globalThis.fetch=async(_url,init)=>{calls.push(JSON.parse(String(init?.body)));if(mode==='timeout')throw Error('private failure');if(mode==='rate')return new Response(JSON.stringify({ok:false,error_code:429,parameters:{retry_after:3}}),{status:429});if(calls.length===1)return new Response(JSON.stringify({ok:false,error_code:400,description:"Bad Request: can't parse entities"}),{status:400});return new Response(JSON.stringify({ok:true,result:{message_id:1}}));};
-  const http=new TelegramHttp('11:fake_token');await http.sendMessage('12','21','**test**');assert.equal(calls.length,2);assert.equal(calls[0].parse_mode,'HTML');assert.equal(calls[0].text,'<b>test</b>');assert.equal(calls[1].text,'**test**');assert.equal(calls[1].parse_mode,undefined);
-  mode='timeout';calls=[];await assert.rejects(http.sendMessage('12','21','x'));assert.equal(calls.length,1);
-  mode='rate';calls=[];await assert.rejects(http.sendMessage('12','21','x'),TelegramRateLimit);assert.equal(calls.length,1);
+  globalThis.fetch=async(_url,init)=>{calls.push(JSON.parse(String(init?.body)));if(mode==='timeout')throw Error('private failure');if(mode==='rate')return Response.json({ok:false,error_code:429,parameters:{retry_after:3}},{status:429});if(calls.length===1)return Response.json({ok:false,error_code:400,description:"Bad Request: can't parse entities"},{status:400});return Response.json({ok:true,result:{message_id:1}});};
+  const http=new TelegramHttp('11:fake_token');await http.sendRichMessage('12','21','**test**');assert.equal(calls.length,2);assert.deepEqual(calls[0].rich_message,{markdown:'**test**'});assert.equal(calls[0].message_thread_id,21);assert.equal(calls[1].text,'<b>test</b>');assert.equal(calls[1].parse_mode,'HTML');
+  mode='timeout';calls=[];await assert.rejects(http.sendRichMessage('12','21','x'));assert.equal(calls.length,1);
+  mode='rate';calls=[];await assert.rejects(http.sendRichMessage('12','21','x'),TelegramRateLimit);assert.equal(calls.length,1);
  }finally{globalThis.fetch=original;}
 });
 
-test('durable relay renders actual outbox and does not redeliver after recovery', {timeout:5000},async()=>{
- const original=globalThis.fetch,db=new DatabaseSync(':memory:');let calls=0;
+test('durable relay sends rich outbox once and keeps controls plain', {timeout:5000},async()=>{
+ const original=globalThis.fetch,db=new DatabaseSync(':memory:');const calls:Array<{url:string;body:any}>=[];
  try {
-  globalThis.fetch=async(_url,init)=>{calls++;const body=JSON.parse(String(init?.body));assert.equal(body.parse_mode,'HTML');assert.match(body.text,/<code>safe<\/code>/);return new Response(JSON.stringify({ok:true,result:{message_id:99}}));};
-  const state=new TelegramState(db);state.configureOwner('11','12','12');const binding=state.bind('11','12','21','conduit');state.enqueue(binding,1,'example',0,'`safe`');
+  globalThis.fetch=async(url,init)=>{calls.push({url:String(url),body:JSON.parse(String(init?.body))});return Response.json({ok:true,result:{message_id:99}});};
+  const state=new TelegramState(db);state.configureOwner('11','12','12');const binding=state.bind('11','12','21','conduit');state.enqueue(binding,1,'request/11/1',0,'`safe`');state.enqueue(binding,1,'control/1',0,'plain');
   const relay=new Relay('11',state.store(),new TelegramHttp('11:fake_token'));await relay.deliverOnce();state.recover();await relay.deliverOnce();
-  assert.equal(calls,1);assert.equal(db.prepare('SELECT state FROM telegram_outbox').get()?.state,'sent');
+  assert.equal(calls.length,2);const rich=calls.find(c=>c.url.endsWith('/sendRichMessage'));assert.deepEqual(rich?.body.rich_message,{markdown:'`safe`'});assert.equal(rich?.body.message_thread_id,21);assert.equal(calls.find(c=>c.url.endsWith('/sendMessage'))?.body.text,'plain');
+  assert.equal(db.prepare("SELECT count(*) AS n FROM telegram_outbox WHERE state='sent'").get()?.n,2);
  }finally{globalThis.fetch=original;db.close();}
 });
 

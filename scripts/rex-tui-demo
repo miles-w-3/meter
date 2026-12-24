@@ -1,0 +1,12 @@
+#!/bin/bash
+# Start the existing interactive Meter TUI in a separate Rex session.
+set -eu
+rex=${REX_BIN:-'/Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex'}
+meter=${METER_BIN:-"$(git -C "$(dirname "$0")" rev-parse --path-format=absolute --git-common-dir)/../.bin/workspace"}
+[[ -x $meter ]] || { echo 'Set METER_BIN to the Meter workspace executable.' >&2; exit 1; }
+args=()
+if [[ $# -gt 0 ]]; then
+  [[ $# == 1 && $1 =~ ^[0-9]+$ ]] || { echo 'Usage: rex-tui-demo [conversation-id]' >&2; exit 1; }
+  args=(--conversation "$1")
+fi
+exec "$rex" --autostart=false new "meter-demo-$$" --shell=none -- "$meter" tui "${args[@]}"

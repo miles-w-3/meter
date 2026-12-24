@@ -49,11 +49,13 @@ export async function conduitRequestResult(harness: Harness, storage: Storage, c
   const submission = await storage.submission(Number(row.submission) as SubmissionId,context);
   if (!submission || String(submission.conversationId) !== row.conversation) throw new Error("Conduit request receipt is inconsistent");
   let answer: string | undefined;
+  let outputLimited=false;
   if (submission.status === "done" && submission.answer) {
     const entry = await storage.entry(submission.answer,context);
     if (!entry) throw new Error("Conduit request answer is unavailable");
     answer = assistantText(entry.entry);
+    outputLimited=entry.entry.model?.findLast(message=>message.role==='assistant')?.stopReason==='length';
   }
   const progress=submission.status==='placed' ? requestProgress(await harness.snapshot(LiveDoc,Number(row.conversation) as ConversationId,context),row.submission) : undefined;
-  return { conversation: row.conversation, submission: row.submission, status: submission.status, reason: submission.reason ?? "", ...(answer === undefined ? {} : { answer }), ...(progress ? {progress} : {}) };
+  return { conversation: row.conversation, submission: row.submission, status: submission.status, reason: submission.reason ?? "", ...(answer === undefined ? {} : { answer }), ...(outputLimited ? {outputLimited:true} : {}), ...(progress ? {progress} : {}) };
 }

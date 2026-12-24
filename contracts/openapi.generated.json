@@ -5259,6 +5259,10 @@
           "answer": {
             "type": "string"
           },
+          "outputLimited": {
+            "type": "boolean",
+            "const": true
+          },
           "progress": {
             "type": "object",
             "properties": {

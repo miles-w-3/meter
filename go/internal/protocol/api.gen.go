@@ -100,6 +100,21 @@ func (e ConduitInboxRequestAction) Valid() bool {
 	}
 }
 
+// Defines values for ConduitRequestResultOutputLimited.
+const (
+	ConduitRequestResultOutputLimitedTrue ConduitRequestResultOutputLimited = true
+)
+
+// Valid indicates whether the value is a known member of the ConduitRequestResultOutputLimited enum.
+func (e ConduitRequestResultOutputLimited) Valid() bool {
+	switch e {
+	case ConduitRequestResultOutputLimitedTrue:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ConversationSnapshotType.
 const (
 	Snapshot ConversationSnapshotType = "snapshot"
@@ -1046,9 +1061,10 @@ type ConduitRequestReceipt struct {
 
 // ConduitRequestResult defines model for ConduitRequestResult.
 type ConduitRequestResult struct {
-	Answer       *string `json:"answer,omitempty"`
-	Conversation string  `json:"conversation"`
-	Progress     *struct {
+	Answer        *string                            `json:"answer,omitempty"`
+	Conversation  string                             `json:"conversation"`
+	OutputLimited *ConduitRequestResultOutputLimited `json:"outputLimited,omitempty"`
+	Progress      *struct {
 		Attempt int    `json:"attempt"`
 		Run     string `json:"run"`
 		Text    string `json:"text"`
@@ -1057,6 +1073,9 @@ type ConduitRequestResult struct {
 	Status     string `json:"status"`
 	Submission string `json:"submission"`
 }
+
+// ConduitRequestResultOutputLimited defines model for ConduitRequestResult.OutputLimited.
+type ConduitRequestResultOutputLimited bool
 
 // ContextBreakdown defines model for ContextBreakdown.
 type ContextBreakdown struct {

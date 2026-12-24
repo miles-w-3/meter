@@ -233,7 +233,7 @@ export const conduitCreate = z.strictObject({ name: z.string().trim().min(1).max
 export const conduitRequest = z.strictObject({ requestId: opaque, content: z.string().trim().max(32000), images: z.array(imageAttachment).max(4).optional() })
   .refine(value => value.content.length > 0 || (value.images?.length ?? 0) > 0).meta({ id: "ConduitRequest" });
 export const conduitRequestReceipt = z.object({ conversation: opaque, submission: opaque }).meta({ id: "ConduitRequestReceipt" });
-export const conduitRequestResult = conduitRequestReceipt.extend({ status: z.string(), reason: z.string(), answer: z.string().optional(), progress: z.object({run:opaque,attempt:z.int().nonnegative(),text:z.string()}).optional() }).meta({ id: "ConduitRequestResult" });
+export const conduitRequestResult = conduitRequestReceipt.extend({ status: z.string(), reason: z.string(), answer: z.string().optional(), outputLimited: z.literal(true).optional(), progress: z.object({run:opaque,attempt:z.int().nonnegative(),text:z.string()}).optional() }).meta({ id: "ConduitRequestResult" });
 export const conduitAction = z.strictObject({
   projectId: z.uuid(), expected: opaque, expectedConduit: z.uuid().optional(), action: z.enum(["manual", "automatic", "process", "replace"]),
 }).meta({ id: "ConduitAction" });

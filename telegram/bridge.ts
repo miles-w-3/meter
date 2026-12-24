@@ -2,6 +2,7 @@ import { MeterClient, MeterCursorExpired, MeterApiError } from "./meter-client.t
 import {cleanupDurableInboundDocument, MAX_MEDIA_BYTES, prepareInboundImage, stageDurableInboundDocument} from './inbound-media.ts';
 import { TelegramState } from "./state.ts";
 import type { Drafts } from "./draft.ts";
+import { terminalResult } from "./terminal-result.ts";
 
 function rejectionNotice(code: string) {
   switch (code) {
@@ -50,6 +51,9 @@ export class Bridge {
       catch { failures++; }
     }
     const work=this.state.work(this.bot);
+    // Telegram has one preview per topic. A queued follow-up must not
+    // replace an active stream or rotate its draft ID.
+    const previewed=new Set<number>();
     this.drafts?.retain(new Set(work.map(item=>item.binding)));
     for (const item of work) {
       if (blocked.has(item.binding)) continue;
@@ -112,13 +116,14 @@ export class Bridge {
       }
       const result = await this.meter.requestResult(item.project,key);
       if (!this.state.isActive(item.binding,item.revision)) continue;
-      if (result.status === "placed" && result.progress && this.drafts) {
-        try { await this.drafts.show(item.binding,item.revision,key,result.progress); } catch { /* Best effort only. */ }
+      if (this.drafts && !previewed.has(item.binding) && (result.status==='placed' || result.status==='queued')) {
+        previewed.add(item.binding);
+        try { await this.drafts.show(item.binding,item.revision,key,result.status==='queued' ? 'queued' : result.progress ?? 'thinking'); } catch { /* Best effort only. */ }
       }
-      if (result.status === "done") this.state.complete(item.bot,item.update_id,item.binding,item.revision,result.answer || "[No final text returned]");
-      else if (result.status !== "queued" && result.status !== "placed") {
-        if (item.document_token && result.status !== 'unanswered') throw new Error('Unknown document request status');
-        this.state.complete(item.bot,item.update_id,item.binding,item.revision,`Request interrupted or failed: ${result.reason || result.status}. Send a new message to retry.`);
+      if (result.status !== "queued" && result.status !== "placed") {
+        const notice=terminalResult(result);
+        if (notice===undefined) throw new Error('Unknown request status');
+        this.state.complete(item.bot,item.update_id,item.binding,item.revision,notice);
       }
       } catch (error) {
         // Keep the idempotent request pending; report once without exposing

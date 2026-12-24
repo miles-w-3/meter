@@ -87,6 +87,10 @@ export class TelegramEntityError extends Error {
   constructor() { super('Telegram rejected message entities'); }
 }
 
+class TelegramThinkingRejected extends Error {
+  constructor() { super('Telegram rejected thinking draft'); }
+}
+
 export class TelegramRateLimit extends Error {
   readonly retryAfter: number;
   constructor(seconds: number) { super("Telegram rate limit"); this.retryAfter = seconds; }
@@ -111,6 +115,11 @@ export class TelegramHttp implements TelegramTransport {
     try { json = await response.json() as typeof json; } catch { throw new Error("Invalid Telegram response"); }
     const retry = json.parameters?.retry_after;
     if ((response.status === 429 || json.error_code === 429) && typeof retry === "number" && Number.isFinite(retry) && retry > 0 && retry <= 86400) throw new TelegramRateLimit(retry);
+    // Only a consistent, explicit client rejection of the empty draft permits
+    // the literal placeholder fallback. Never retry an uncertain outcome.
+    if (method === 'sendMessageDraft' && (body as {text?:unknown}).text === '' &&
+        response.status === 400 && json.error_code === 400 && json.ok === false &&
+        json.result === undefined && typeof json.description === 'string' && json.description.trim() !== '') throw new TelegramThinkingRejected();
     // A second send is safe only after an explicit format/method rejection.
     if (json.ok === false && response.status === json.error_code && typeof json.description === 'string' &&
         (((method === 'sendRichMessage' || method === 'sendRichMessageDraft') && json.error_code === 404 && /^not found$/i.test(json.description.trim())) ||
@@ -206,6 +215,15 @@ export class TelegramHttp implements TelegramTransport {
     catch (error) {
       if (!(error instanceof TelegramEntityError)) throw error;
       await this.sendHtmlWithFallback('sendMessageDraft', target, text, signal);
+    }
+  }
+  async sendThinkingDraft(chat: string, thread: string, id: number) {
+    const target = {chat_id:chat,message_thread_id:Number(thread),draft_id:id};
+    const signal = AbortSignal.timeout(2000);
+    try { await this.call('sendMessageDraft', {...target,text:''}, signal); }
+    catch (error) {
+      if (!(error instanceof TelegramThinkingRejected)) throw error;
+      await this.call('sendMessageDraft', {...target,text:'Thinking…'}, signal);
     }
   }
   async sendTyping(chat: string, thread: string) { await this.call("sendChatAction", {chat_id:chat,message_thread_id:Number(thread),action:"typing"}, AbortSignal.timeout(2000)); }

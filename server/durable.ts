@@ -342,12 +342,20 @@ const forkOperations = defineDocFamily({
   checkpointWhen: () => true,
 });
 
-function forkFingerprint(attached: string, parent: string, at: string, input: { content: string; images?: ImageAttachment[] }) {
-  return createHash("sha256").update(JSON.stringify([attached, parent, at, "prompt", input.content, input.images ?? []])).digest("hex");
+type ForkSettings = { cwd?: string; selection?: { model: {provider:string;modelId:string} | null; thinkingLevel: string } };
+type ForkContent = ForkSettings & { content:string; images?:ImageAttachment[] };
+function forkFingerprint(attached: string, parent: string, at: string, input: ForkContent) {
+  // Keep the original fingerprint for in-flight requests from older versions.
+  const parts:unknown[]=[attached, parent, at, "prompt", input.content, input.images ?? []];
+  if (input.cwd !== undefined || input.selection !== undefined) parts.push({
+    cwd:input.cwd ?? null,
+    selection:input.selection ? {model:input.selection.model ? {provider:input.selection.model.provider,modelId:input.selection.model.modelId} : null,thinkingLevel:input.selection.thinkingLevel} : null,
+  });
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex");
 }
 
 // Only a durably admitted request may clear a pending layout operation.
-export async function completedFork(harness: DurableHarness, attached: Conversation, parentId: string, at: string, input: { requestId: string; content: string; images?: ImageAttachment[] }, destination: string) {
+export async function completedFork(harness: DurableHarness, attached: Conversation, parentId: string, at: string, input: ForkContent & { requestId: string }, destination: string) {
   return harness.commit(async (tx) => {
     const operation = await tx.doc(forkOperations, input.requestId, input.requestId);
     if (operation.conversationId !== destination || operation.fingerprint !== forkFingerprint(String(attached.id), parentId, at, input)) return false;
@@ -366,7 +374,7 @@ class ExistingFork extends Error {
 }
 
 /** Retry-safe physical fork and admission. Caller validates tree/path membership. */
-export async function forkAndAdmit(harness: DurableHarness, attached: Conversation, parent: Conversation, at: EntryId, input: z.infer<typeof submitInput>, validate?: () => Promise<void>, onAdmit?: ConversationInit, onFork?: ConversationInit) {
+export async function forkAndAdmit(harness: DurableHarness, attached: Conversation, parent: Conversation, at: EntryId, input: z.infer<typeof submitInput> & ForkSettings, validate?: (fork:Conversation) => Promise<void>, onAdmit?: ConversationInit, onFork?: ConversationInit) {
   if (input.mode !== "prompt") throw new Error("Fork input must be a prompt");
   const fingerprint = forkFingerprint(String(attached.id), String(parent.id), String(at), input);
   let fork: Conversation;
@@ -394,7 +402,7 @@ export async function forkAndAdmit(harness: DurableHarness, attached: Conversati
     fork = restored;
   }
   if (process.env.PI_CRASH_POINT === "fork-created") process.kill(process.pid, "SIGKILL");
-  const submissionId = await admit(fork, input, validate, onAdmit);
+  const submissionId = await admit(fork, input, validate ? () => validate(fork) : undefined, onAdmit);
   if (process.env.PI_CRASH_POINT === "fork-admitted") process.kill(process.pid, "SIGKILL");
   return { conversationId: String(fork.id), submissionId };
 }

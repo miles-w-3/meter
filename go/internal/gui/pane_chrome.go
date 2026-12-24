@@ -54,8 +54,8 @@ func (a *app) paneHeader(c *ui.Context, tab *protocol.LayoutTab, node protocol.L
 							a.screenWatchButton(c, node.Id, p)
 						}
 						open := a.tree != nil && a.tree.pane == node.Id
-						history := iconButton(c, historyIcon, "Conversation history", !open && (a.busy() || !p.connected)).
-							Role(ui.RoleToggleButton).Checked(open).Tooltip("Conversation history · go back or branch from an earlier message (Esc Esc)").Margin(0, 8, 0, 0)
+						history := iconButton(c, historyIcon, "Tree", !open && (a.busy() || !p.connected)).
+							Role(ui.RoleToggleButton).Checked(open).Tooltip("Tree (Esc Esc)").Margin(0, 8, 0, 0)
 						if open {
 							history.Background(panel)
 						}
@@ -127,7 +127,7 @@ func (a *app) closePane(tab, node uuid.UUID) {
 func (a *app) paneStatusLine(c *ui.Context, tab *protocol.LayoutTab, node protocol.LayoutNode, cwd string, locked bool, p *pane) {
 	paneContent(c, func() {
 		ui.Row(c).Height(26).FillWidth().MinWidth(0).Clip().Padding(0, paneGutter, 0, paneTextInset).Gap(16).AlignItems(ui.Center).Children(func() {
-			button := ui.ButtonBase(c).Label("Change folder").Tooltip(cwd).Grow(1).Shrink(1).MinWidth(0).Clip().Padding(2, 0).Radius(controlRadius).Disabled(a.busy() || locked || a.pinned(node.Id))
+			button := ui.ButtonBase(c).Label("Change folder").Tooltip(cwd).Grow(1).Shrink(1).MinWidth(0).Clip().Padding(2, 0).Radius(controlRadius).Disabled(a.busy() || locked || (a.pinned(node.Id) && node.TreePosition == nil))
 			if button.Hovered() && !a.busy() && !locked {
 				button.Background(panel)
 			}

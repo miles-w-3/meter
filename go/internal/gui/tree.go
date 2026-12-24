@@ -165,12 +165,28 @@ func (a *app) olderPinnedHistory(p *pane, position protocol.TreePosition) {
 	}()
 }
 
+// A directory resolution can complete after navigation; never apply its result
+// to a different preview or to a pending fork.
+func sameEditablePreview(node protocol.LayoutNode, position *protocol.TreePosition) bool {
+	return position != nil && node.PendingFork == nil && node.TreePosition != nil &&
+		node.TreePosition.ConversationId == position.ConversationId && node.TreePosition.EntryId == position.EntryId
+}
+
 // beginFork persists the request before transmitting it so a restart can replay it.
 func (a *app) beginFork(tabID uuid.UUID, node protocol.LayoutNode, p *pane) {
-	if a.busy() || !p.connected || node.TreePosition == nil || node.PendingFork != nil || p.submission.Pending() || (strings.TrimSpace(p.draft) == "" && len(p.images) == 0) {
+	if a.busy() || !p.connected || node.TreePosition == nil || node.PendingFork != nil || p.submission.Pending() || (a.cwdEditor != nil && a.cwdEditor.id == node.Id) || (strings.TrimSpace(p.draft) == "" && len(p.images) == 0) {
 		return
 	}
-	pending := protocol.PendingFork{RequestId: uuid.NewString(), Content: p.draft}
+	i := tabIndex(&a.layout, tabID)
+	if i < 0 {
+		return
+	}
+	j := nodeIndex(&a.layout.Tabs[i], node.Id)
+	if j < 0 || !sameEditablePreview(a.layout.Tabs[i].Nodes[j], node.TreePosition) {
+		return
+	}
+	node = a.layout.Tabs[i].Nodes[j]
+	pending := protocol.PendingFork{RequestId: uuid.NewString(), Content: p.draft, Cwd: node.TreePosition.Cwd, Selection: node.TreePosition.Selection}
 	if len(p.images) > 0 {
 		images := make([]protocol.ImageAttachment, len(p.images))
 		for i, image := range p.images {
@@ -194,7 +210,7 @@ func (a *app) resumeFork(tabID uuid.UUID, node protocol.LayoutNode, p *pane) {
 	pending, position, attached := *node.PendingFork, *node.TreePosition, *node.ConversationId
 	p.forkInFlight, p.notice = true, "Sending branch…"
 	go func() {
-		receipt, err := a.api.ForkAndSubmit(a.ctx, attached, protocol.ForkInput{ParentConversationId: position.ConversationId, At: position.EntryId, RequestId: pending.RequestId, Content: pending.Content, Images: pending.Images})
+		receipt, err := a.api.ForkAndSubmit(a.ctx, attached, protocol.ForkInput{ParentConversationId: position.ConversationId, At: position.EntryId, RequestId: pending.RequestId, Content: pending.Content, Images: pending.Images, Cwd: pending.Cwd, Selection: pending.Selection})
 		a.update(func() {
 			if a.panes[node.Id] != p {
 				return
@@ -634,10 +650,8 @@ func (a *app) treePane(c *ui.Context, preview *treePreview) {
 	ui.Column(c).Fill().MinWidth(0).MinHeight(0).Children(func() {
 		ui.Row(c).FillWidth().Padding(16, 12, 12, 16).Gap(10).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, historyIcon).Size(18, 18).Shrink(0).TextColor(accent)
-			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
-				pageTitle(c, "Conversation history")
-				text(c, "Go back to an earlier message, or branch from it. Double-click to open.", 12, muted)
-			})
+			pageTitle(c, "Tree")
+			ui.Box(c).Grow(1)
 			if iconButton(c, closeIcon, "Close history", false).Clicked() {
 				a.tree = nil
 			}

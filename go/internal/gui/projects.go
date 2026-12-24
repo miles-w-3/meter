@@ -130,8 +130,35 @@ func (a *app) changeCwd(tabID uuid.UUID, node protocol.LayoutNode, cwd string) {
 	if a.busy() || cwd == "" {
 		return
 	}
+	if node.TreePosition != nil && node.PendingFork != nil {
+		return
+	}
 	a.creating = true
 	go func() {
+		if node.TreePosition != nil {
+			path, err := a.api.ResolveCwd(a.ctx, cwd)
+			a.update(func() {
+				a.creating = false
+				if err != nil {
+					a.pathError = err.Error()
+					return
+				}
+				i := tabIndex(&a.layout, tabID)
+				if i < 0 {
+					return
+				}
+				j := nodeIndex(&a.layout.Tabs[i], node.Id)
+				if j < 0 || !sameEditablePreview(a.layout.Tabs[i].Nodes[j], node.TreePosition) {
+					return
+				}
+				a.cwdEditor = nil
+				a.save(func(layout *protocol.Layout) {
+					tab := &layout.Tabs[tabIndex(layout, tabID)]
+					tab.Nodes[nodeIndex(tab, node.Id)].TreePosition.Cwd = &path
+				})
+			})
+			return
+		}
 		if node.ConversationId == nil {
 			path, err := a.api.ResolveCwd(a.ctx, cwd)
 			a.update(func() {

@@ -228,12 +228,15 @@ func (a *app) conversationPalette(c *ui.Context) {
 }
 
 func (a *app) jumpTo(conversation protocol.Conversation) {
+	// A preview borrows its source ID for history, but is not a live attachment.
+	// Leave it (and its draft) intact when opening the actual conversation.
+	a.tree = nil
 	for _, tab := range a.layout.Tabs {
 		if tab.ProjectId == nil {
 			continue
 		}
 		for _, node := range tab.Nodes {
-			if node.ConversationId == nil || *node.ConversationId != conversation.Id {
+			if node.TreePosition != nil || node.ConversationId == nil || *node.ConversationId != conversation.Id {
 				continue
 			}
 			a.revealPane = node.Id
@@ -274,7 +277,7 @@ func (a *app) jumpTo(conversation protocol.Conversation) {
 		a.pin(layout, *projectID)
 		for _, tab := range layout.Tabs {
 			for _, node := range tab.Nodes {
-				if node.ConversationId != nil && *node.ConversationId == conversation.Id {
+				if node.TreePosition == nil && node.ConversationId != nil && *node.ConversationId == conversation.Id {
 					layout.ActiveTab = &tab.Id
 					a.revealPane = node.Id
 					return
@@ -297,10 +300,17 @@ func (a *app) jumpTo(conversation protocol.Conversation) {
 				return
 			}
 		}
-		if len(panes) < maxPanes {
-			node := protocol.LayoutNode{Id: uuid.New(), ConversationId: &conversation.Id}
-			setPanes(tab, append(panes, node))
-			a.revealPane = node.Id
+		if len(panes) >= maxPanes {
+			if len(layout.Tabs) >= 24 {
+				a.notice = "Close a pane or tab to open this conversation."
+				return
+			}
+			addTab(layout, *projectID, suggestTabName(*layout, *projectID))
+			tab = &layout.Tabs[tabIndex(layout, *layout.ActiveTab)]
+			panes = nil
 		}
+		node := protocol.LayoutNode{Id: uuid.New(), ConversationId: &conversation.Id}
+		setPanes(tab, append(panes, node))
+		a.revealPane = node.Id
 	})
 }

@@ -4178,6 +4178,14 @@
       "ForkInput": {
         "type": "object",
         "properties": {
+          "cwd": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "selection": {
+            "$ref": "#/components/schemas/Selection"
+          },
           "parentConversationId": {
             "type": "string",
             "minLength": 1,
@@ -5548,6 +5556,14 @@
       "TreePosition": {
         "type": "object",
         "properties": {
+          "cwd": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "selection": {
+            "$ref": "#/components/schemas/Selection"
+          },
           "conversationId": {
             "type": "string",
             "minLength": 1,
@@ -5573,6 +5589,14 @@
       "PendingFork": {
         "type": "object",
         "properties": {
+          "cwd": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "selection": {
+            "$ref": "#/components/schemas/Selection"
+          },
           "requestId": {
             "type": "string",
             "minLength": 1,

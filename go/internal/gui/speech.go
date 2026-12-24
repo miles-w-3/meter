@@ -206,8 +206,8 @@ func (a *app) speechPanel(c *ui.Context) {
 		status := string(a.speechStatus.Status)
 		downloading := a.speechStatus.Downloading || a.speechDownloading
 		description := map[string]string{
-			"ready":          "Adds a speaker button to each conversation. The voice runs on this computer.",
-			"model_missing":  "Needs a one-time download of about 62 MB. The voice then runs on this computer.",
+			"ready":          "Use the speaker button to listen to a reply.",
+			"model_missing":  "Download the voice to listen offline (62 MB).",
 			"worker_missing": "This build is missing the speech worker. Install a complete Meter build, then restart the service and reopen Voice settings.",
 		}[status]
 		switch {
@@ -226,7 +226,7 @@ func (a *app) speechPanel(c *ui.Context) {
 				index = i
 			}
 		}
-		if settingChoice(c, "speech-speed", "Speaking speed", "Approximate. Applies to the next passage; buffered audio keeps its pace.", &index, a.api == nil || a.speechDownloading || a.speechTablePending, "1×", "1.1×", "1.15×", "1.2×", "1.25×") {
+		if settingChoice(c, "speech-speed", "Speaking speed", "Applies to the next passage.", &index, a.api == nil || a.speechDownloading || a.speechTablePending, "1×", "1.1×", "1.15×", "1.2×", "1.25×") {
 			a.setSpeechSpeed(speeds[index])
 		}
 		if status == "model_missing" && !downloading && action(c, "Download voice", a.speechDownloading) {

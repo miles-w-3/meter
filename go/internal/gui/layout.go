@@ -46,6 +46,14 @@ func copyLayout(layout protocol.Layout) protocol.Layout {
 	layout.Tabs = append(make([]protocol.LayoutTab, 0, len(layout.Tabs)), layout.Tabs...)
 	for i := range layout.Tabs {
 		layout.Tabs[i].Nodes = slices.Clone(layout.Tabs[i].Nodes)
+		// Staged branch settings must not leak into the live layout on a failed save.
+		for j := range layout.Tabs[i].Nodes {
+			node := &layout.Tabs[i].Nodes[j]
+			if node.TreePosition != nil {
+				position := *node.TreePosition
+				node.TreePosition = &position
+			}
+		}
 	}
 	return layout
 }

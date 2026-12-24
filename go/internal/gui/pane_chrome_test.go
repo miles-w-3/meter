@@ -236,7 +236,7 @@ func TestPaneHeaderOffersConversationHistory(t *testing.T) {
 	a := &app{panes: map[uuid.UUID]*pane{node.Id: {connected: true, conversation: id}}}
 	driver := ui.NewTester(func(c *ui.Context) { c.SetTheme(theme); a.paneHeader(c, &tab, node, "Chat") }, 500, 80)
 	driver.Frame()
-	history, ok := driver.Find("Conversation history")
+	history, ok := driver.Find("Tree")
 	closeButton, found := driver.Find("Close pane")
 	if !ok || !found || history.X+history.W > closeButton.X {
 		t.Fatalf("history button missing or overlapping close: %+v %+v", history, closeButton)

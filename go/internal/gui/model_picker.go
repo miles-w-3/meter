@@ -62,6 +62,9 @@ func (a *app) providerStatusFor(id string) string {
 
 func (a *app) modelChip(c *ui.Context, node protocol.LayoutNode, p *pane, locked bool) {
 	current := a.paneSelection(p)
+	if node.TreePosition != nil {
+		current = a.previewSelection(node.TreePosition)
+	}
 	label, tooltip := "Choose model", "Choose a model and how much it thinks"
 	if current.Model != nil {
 		name := current.Model.ModelId
@@ -283,6 +286,18 @@ func (a *app) modelPickerPanel(c *ui.Context, node protocol.LayoutNode, p *pane)
 	})
 }
 
+// previewSelection uses the branch point's conversation, never the attached
+// live conversation when the preview points at another parent.
+func (a *app) previewSelection(position *protocol.TreePosition) protocol.Selection {
+	if position.Selection != nil {
+		return *position.Selection
+	}
+	if info, ok := a.metadata(position.ConversationId); ok && info.Selection != nil {
+		return *info.Selection
+	}
+	return protocol.Selection{ThinkingLevel: "off"}
+}
+
 // applyModelSelection saves the picker's choice, closing the picker when
 // close is set.
 func (a *app) applyModelSelection(node protocol.LayoutNode, p *pane, close bool) {
@@ -312,6 +327,31 @@ func (a *app) applyModelSelection(node protocol.LayoutNode, p *pane, close bool)
 				a.rememberModel(selected.Model)
 			})
 		}()
+		return
+	}
+	if node.TreePosition != nil {
+		if a.busy() || node.PendingFork != nil {
+			return
+		}
+		position := node.TreePosition
+		selection := protocol.Selection{Model: &selected.Model, ThinkingLevel: selected.ThinkingLevel}
+		for i := range a.layout.Tabs {
+			tab := &a.layout.Tabs[i]
+			j := nodeIndex(tab, node.Id)
+			if j < 0 || !sameEditablePreview(tab.Nodes[j], position) {
+				continue
+			}
+			tabID := tab.Id
+			a.saveThen(func(layout *protocol.Layout) {
+				t := &layout.Tabs[tabIndex(layout, tabID)]
+				t.Nodes[nodeIndex(t, node.Id)].TreePosition.Selection = &selection
+			}, func() {
+				picker.expected = selection
+				picker.open = picker.open && !close
+				a.rememberModel(selected.Model)
+			})
+			return
+		}
 		return
 	}
 	if node.ConversationId == nil {

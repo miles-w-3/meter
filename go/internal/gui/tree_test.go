@@ -90,7 +90,7 @@ func TestTreeDoubleEscapePreservesDraft(t *testing.T) {
 		}
 	}, 800, 600)
 	driver.Frame()
-	if !driver.HasText("Conversation history") {
+	if !driver.HasText("Tree") {
 		t.Fatalf("tree dialog missing: %v", driver.Texts())
 	}
 	if err := driver.Click("Close history"); err != nil {
@@ -239,10 +239,10 @@ func TestPinnedPaneCannotAccidentallySendToLiveConversation(t *testing.T) {
 	driver := ui.NewTester(func(c *ui.Context) { a.renderPane(c, protocol.Project{}, &tab, node) }, 600, 400)
 	driver.Frame()
 	_, hasComposer := driver.Find("Message 1")
-	if !driver.HasText("Viewing an earlier point. Send a message to branch from here.") || hasComposer {
+	if !driver.HasText("Send a message to branch from here.") || hasComposer {
 		t.Fatalf("pinned pane must not show a live composer: %v", driver.Texts())
 	}
-	for _, label := range []string{"Change folder", "Choose model and thinking", "Conversation history"} {
+	for _, label := range []string{"Change folder", "Choose model and thinking", "Tree"} {
 		if _, ok := driver.Find(label); !ok {
 			t.Errorf("historical pane should retain %q", label)
 		}

@@ -117,13 +117,17 @@ func (a *app) viewWithDictation(c *ui.Context, beginDictation func(uuid.UUID, *p
 					a.surface(c, project, tab)
 					return
 				}
-				ui.Column(c).Grow(1).AlignItems(ui.Center).Justify(ui.Center).Gap(10).Children(func() {
+				ui.Column(c).Grow(1).FillWidth().MinHeight(0).Padding(16).AlignItems(ui.Center).Justify(ui.Center).Gap(12).Children(func() {
 					switch {
 					case !a.loaded:
 						text(c, "Loading…", 15, muted)
 					case hasProject:
-						text(c, "This project has no tabs yet", 18, ink).FontWeight(650)
-						if mygoui.Button(c, mygoui.ButtonOptions{Label: "New tab", Disabled: a.busy()}).Clicked() {
+						ui.Icon(c, projectIcon(project)).Size(30, 30).TextColor(muted)
+						ui.Column(c).AlignItems(ui.Center).Gap(6).Children(func() {
+							text(c, "Start a conversation", 18, ink).FontWeight(650)
+							text(c, "Open a new tab to work in this project.", 13, muted)
+						})
+						if mygoui.Button(c, mygoui.ButtonOptions{Label: "New tab", Disabled: a.busy() || len(a.layout.Tabs) >= 24}).Clicked() {
 							a.newTab()
 						}
 					default:
@@ -509,7 +513,7 @@ func (a *app) projectHeader(c *ui.Context, project protocol.Project, active *pro
 							a.save(func(layout *protocol.Layout) { layout.ActiveTab = &tab.Id })
 						}
 						ui.Row(c.Key("close")).Size(closeSize, closeSize).Shrink(0).Center().Children(func() {
-							if !a.pinned(tab.Id) && (selected || row.Hovered()) && iconButton(c, closeIcon, "Close tab "+tabName(tab), a.busy()).AlignSelf(ui.Center).Clicked() {
+							if selected && !a.pinned(tab.Id) && iconButton(c, closeIcon, "Close tab "+tabName(tab), a.busy()).AlignSelf(ui.Center).Clicked() {
 								a.requestCloseTab(tab)
 							}
 						})
@@ -767,7 +771,7 @@ func (a *app) renderPane(c *ui.Context, project protocol.Project, tab *protocol.
 		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 			ui.Row(c).FillWidth().Padding(8, 16).Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Icon(c, historyIcon).Size(14, 14).Shrink(0).TextColor(accent)
-				text(c, "Viewing an earlier point. Send a message to branch from here.", 12, muted)
+				text(c, "Send a message to branch from here.", 12, muted)
 			})
 			if p.historyError != "" {
 				ui.Row(c).FillWidth().Padding(0, 16).Children(func() { noticeLine(c, p.historyError) })
@@ -796,9 +800,16 @@ func (a *app) renderPane(c *ui.Context, project protocol.Project, tab *protocol.
 				}
 			})
 		})
-		// Show the usual pane footer while previewing, but keep live model and
-		// folder settings read-only until the user returns to the live point.
-		a.paneStatusLine(c, tab, node, conversation.Cwd, true, p)
+		cwd := ""
+		if parent, ok := a.metadata(position.ConversationId); ok {
+			cwd = parent.Cwd
+		}
+		if position.Cwd != nil {
+			cwd = *position.Cwd
+		}
+		locked := !p.connected || node.PendingFork != nil
+		a.paneStatusLine(c, tab, node, cwd, locked, p)
+		a.directoryDialog(c, tab, node, locked)
 		return
 	}
 	running := p.connected && p.state.Current.Status == "running"

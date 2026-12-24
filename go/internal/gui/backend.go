@@ -259,8 +259,8 @@ func (a *app) dictationEngineSettings(c *ui.Context, info protocol.ServerInfo) {
 		status = string(*info.Dictation)
 	}
 	description := map[string]string{
-		"ready":          "Ready. Dictation runs on this computer.",
-		"model_missing":  "Needs a one-time download. Dictation then runs on this computer.",
+		"ready":          "Ready for offline dictation.",
+		"model_missing":  "Download this engine to dictate offline.",
 		"worker_missing": "This engine isn't included in this build of meter.",
 	}[status]
 	if description == "" {

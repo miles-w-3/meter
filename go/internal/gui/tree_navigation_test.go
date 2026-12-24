@@ -34,6 +34,8 @@ func TestTreeSelectionAndForkSwitch(t *testing.T) {
 			}
 			layout.Revision++
 			_ = json.NewEncoder(w).Encode(layout)
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/directories/resolve":
+			_ = json.NewEncoder(w).Encode(map[string]string{"cwd": "/tmp/branch"})
 		case r.Method == http.MethodPost && r.URL.Path == "/v1/conversations/1/fork-messages":
 			var input protocol.ForkInput
 			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
@@ -90,6 +92,22 @@ func TestTreeSelectionAndForkSwitch(t *testing.T) {
 	if node.TreePosition == nil || node.TreePosition.EntryId != "2" || a.tree != nil {
 		t.Fatalf("selection not persisted: %+v", node)
 	}
+	cwd := "/tmp/branch"
+	model := protocol.ModelRef{Provider: "test", ModelId: "model"}
+	p.modelPicker.draft = protocol.SelectionInput{Model: model, ThinkingLevel: "high"}
+	a.applyModelSelection(node, p, true)
+	step()
+	node = a.layout.Tabs[0].Nodes[0]
+	if node.TreePosition.Selection == nil || *node.TreePosition.Selection.Model != model {
+		t.Fatal("preview model override was not saved")
+	}
+	a.changeCwd(tab.Id, node, cwd)
+	step() // resolved directory
+	step() // persisted layout
+	node = a.layout.Tabs[0].Nodes[0]
+	if node.TreePosition.Cwd == nil || *node.TreePosition.Cwd != cwd {
+		t.Fatal("preview folder override was not saved")
+	}
 	p.draft = "new branch"
 	a.beginFork(tab.Id, node, p)
 	step() // persisted request; starts fork
@@ -99,7 +117,7 @@ func TestTreeSelectionAndForkSwitch(t *testing.T) {
 	var first protocol.ForkInput
 	select {
 	case first = <-forked:
-		if first.At != "2" || first.Content != "new branch" || first.RequestId == "" {
+		if first.At != "2" || first.Content != "new branch" || first.RequestId == "" || first.Cwd == nil || *first.Cwd != cwd || first.Selection == nil || *first.Selection.Model != model || first.Selection.ThinkingLevel != "high" {
 			t.Fatalf("bad input: %+v", first)
 		}
 	case <-time.After(5 * time.Second):
@@ -108,11 +126,15 @@ func TestTreeSelectionAndForkSwitch(t *testing.T) {
 	// Simulate losing the receipt and restarting from the persisted layout.
 	restartUpdates := make(chan func(), 32)
 	restartedPane := &pane{conversation: conversation, connected: true}
-	restarted := &app{ctx: t.Context(), api: api, name: "default", loaded: true, layout: a.layout, panes: map[uuid.UUID]*pane{paneID: restartedPane}, update: func(fn func()) { restartUpdates <- fn }}
+	restarted := &app{ctx: t.Context(), api: api, name: "default", loaded: true, layout: copyLayout(a.layout), panes: map[uuid.UUID]*pane{paneID: restartedPane}, update: func(fn func()) { restartUpdates <- fn }}
+	// A retry uses the frozen pending settings, not mutable preview settings.
+	otherCwd := "/tmp/other"
+	restarted.layout.Tabs[0].Nodes[0].TreePosition.Cwd = &otherCwd
+	restarted.layout.Tabs[0].Nodes[0].TreePosition.Selection = nil
 	restarted.syncPanes()
 	select {
 	case retry := <-forked:
-		if retry.RequestId != first.RequestId || retry.Content != first.Content || retry.At != first.At {
+		if retry.RequestId != first.RequestId || retry.Content != first.Content || retry.At != first.At || retry.Cwd == nil || *retry.Cwd != cwd || retry.Selection == nil || *retry.Selection.Model != model || retry.Selection.ThinkingLevel != "high" {
 			t.Fatalf("restart changed the pending operation: %+v / %+v", first, retry)
 		}
 	case <-time.After(5 * time.Second):

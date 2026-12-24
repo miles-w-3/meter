@@ -1,3 +1,4 @@
+import { branchSettings } from "./branch-settings.ts";
 import { scheduler, ScheduleError, ScheduleCursorExpired } from "./scheduler.ts";
 import { scheduleTools } from "./schedule-tools.ts";
 import { scheduleRequest } from "../contracts/schemas.ts";
@@ -1084,7 +1085,6 @@ async function route(req: IncomingMessage, res: ServerResponse) {
     if (!selected.items.some((entry) => entry.id === at)) {
       throw new Problem(404, "not_found", "Entry is not on this conversation's history path");
     }
-    const agent = await parent.agent(context);
     const receipt = await withSessionGate(() => control(forkPath[1], async () => {
       const g = workspaces.groupFor(forkPath[1]);
       const project = workspaces.groups.find(t => t.workers.some(w => w.id === forkPath[1]))?.project;
@@ -1098,23 +1098,27 @@ async function route(req: IncomingMessage, res: ServerResponse) {
           .some(row => layout.parse(JSON.parse(String(row.body))).tabs.some(t => t.id === g.tab && t.nodes.some(n =>
             n.id === g.pane && n.conversationId === forkPath[1] && n.treePosition?.conversationId === input.parentConversationId &&
             n.treePosition.entryId === input.at && n.pendingFork?.requestId === input.requestId &&
-            n.pendingFork.content === input.content && JSON.stringify(n.pendingFork.images ?? []) === JSON.stringify(input.images ?? []))));
+            n.pendingFork.content === input.content && JSON.stringify(n.pendingFork.images ?? []) === JSON.stringify(input.images ?? []) &&
+            n.pendingFork.cwd === input.cwd && JSON.stringify(n.pendingFork.selection ?? null) === JSON.stringify(input.selection ?? null))));
         if (!pending) throw new NavigationBusy("Continue through the pinned supervisor pane");
       }
       return forkAndAdmit(harness, attached, parent, at, {
-        requestId: input.requestId, mode: "prompt", content: input.content, images: input.images,
-      }, async () => {
-        checkMessage(agent.model, input.images);
+        requestId: input.requestId, mode: "prompt", content: input.content, images: input.images, cwd: input.cwd, selection: input.selection,
+      }, async fork => {
+        checkMessage((await fork.agent(context)).model, input.images);
       }, g ? (tx, id) => activate(tx, g.project, forkPath[1], id, {
         request: input.requestId, parent: input.parentConversationId, at: input.at,
-      }) : workerInit(project), g ? async (tx, id) => {
-        const target = (await tx.doc(register)).groups.find(t => t.id === g.id)!;
-        if (target.lineage.at(-1)?.conversation !== forkPath[1]) throw new NavigationBusy("Retired supervisor");
-        target.provisional.push(String(id));
-        const agent = await tx.doc(AgentDoc, id);
-        delete agent.extensions;
-        delete agent.instructions;
-      } : undefined);
+      }) : workerInit(project), async (tx, id) => {
+        await branchSettings(input,{cwd:canonicalCwd,selection:validateSelection,message:checkMessage})(tx,id);
+        if (g) {
+          const agent = await tx.doc(AgentDoc, id);
+          const target = (await tx.doc(register)).groups.find(t => t.id === g.id)!;
+          if (target.lineage.at(-1)?.conversation !== forkPath[1]) throw new NavigationBusy("Retired supervisor");
+          target.provisional.push(String(id));
+          delete agent.extensions;
+          delete agent.instructions;
+        }
+      });
     }).finally(projectBindings));
     return reply(res, 202, receipt);
   }

@@ -601,11 +601,8 @@ func toolDiff(c *ui.Context, msg message, computed *fileDiff) {
 			}
 			ui.Box(c).Grow(1)
 			ui.Row(c).Shrink(0).AlignItems(ui.Center).Children(func() {
-				if computed != nil && computed.computed {
+				if computed != nil && computed.computed && msg.label != "write" {
 					tip := "Reconstructed from snapshots of the file before and after a shell command, so it may miss some changes."
-					if msg.label == "write" {
-						tip = "Reconstructed from the file before it was written and the new contents."
-					}
 					ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Margin(0, 6, 0, 0).Tooltip(tip).Children(func() {
 						text(c, "Reconstructed", 11, faint).SingleLine()
 						ui.Icon(c, infoIcon).Size(12, 12).TextColor(muted)

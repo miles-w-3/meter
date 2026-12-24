@@ -1240,9 +1240,11 @@ type FileDiff struct {
 type ForkInput struct {
 	At                   string             `json:"at"`
 	Content              string             `json:"content"`
+	Cwd                  *string            `json:"cwd,omitempty"`
 	Images               *[]ImageAttachment `json:"images,omitempty"`
 	ParentConversationId string             `json:"parentConversationId"`
 	RequestId            string             `json:"requestId"`
+	Selection            *Selection         `json:"selection,omitempty"`
 }
 
 // ForkReceipt defines model for ForkReceipt.
@@ -1375,8 +1377,10 @@ type ModelRef struct {
 // PendingFork defines model for PendingFork.
 type PendingFork struct {
 	Content   string             `json:"content"`
+	Cwd       *string            `json:"cwd,omitempty"`
 	Images    *[]ImageAttachment `json:"images,omitempty"`
 	RequestId string             `json:"requestId"`
+	Selection *Selection         `json:"selection,omitempty"`
 }
 
 // Problem defines model for Problem.
@@ -1808,9 +1812,11 @@ type TranscriptBlockType string
 
 // TreePosition defines model for TreePosition.
 type TreePosition struct {
-	ConversationId string  `json:"conversationId"`
-	EntryId        string  `json:"entryId"`
-	RestoreEntryId *string `json:"restoreEntryId,omitempty"`
+	ConversationId string     `json:"conversationId"`
+	Cwd            *string    `json:"cwd,omitempty"`
+	EntryId        string     `json:"entryId"`
+	RestoreEntryId *string    `json:"restoreEntryId,omitempty"`
+	Selection      *Selection `json:"selection,omitempty"`
 }
 
 // UserMessage defines model for UserMessage.

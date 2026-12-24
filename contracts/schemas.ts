@@ -136,7 +136,9 @@ export const submitInput = z.strictObject({
   content: z.string().max(32_000),
   images: z.array(imageAttachment).max(4).optional(),
 }).refine((value) => value.content.trim().length > 0 || (value.images?.length ?? 0) > 0).meta({ id: "SubmitInput" });
+const branchSettings = { cwd: cwd.optional(), selection: selection.optional() };
 export const forkInput = z.strictObject({
+  ...branchSettings,
   parentConversationId: opaque, at: opaque, requestId: opaque,
   content: z.string().max(32_000), images: z.array(imageAttachment).max(4).optional(),
 }).refine((value) => value.content.trim().length > 0 || (value.images?.length ?? 0) > 0).meta({ id: "ForkInput" });
@@ -254,8 +256,8 @@ export const conduitInfo = z.object({
 export const projectRecord = z.object({ conduit: conduitInfo.optional(), id: opaque, cwd: z.string(), name: z.string() }).meta({ id: "Project" });
 export const catalog = z.object({ projects: z.array(projectRecord), conversations: z.array(conversation) }).meta({ id: "Catalog" });
 // restoreEntryId is accepted only for compatibility with layouts saved by earlier builds.
-export const treePosition = z.strictObject({ conversationId: opaque, entryId: opaque, restoreEntryId: opaque.optional() }).meta({ id: "TreePosition" });
-export const pendingFork = z.strictObject({ requestId: opaque, content: z.string().max(32_000), images: z.array(imageAttachment).max(4).optional() }).meta({ id: "PendingFork" });
+export const treePosition = z.strictObject({ ...branchSettings, conversationId: opaque, entryId: opaque, restoreEntryId: opaque.optional() }).meta({ id: "TreePosition" });
+export const pendingFork = z.strictObject({ ...branchSettings, requestId: opaque, content: z.string().max(32_000), images: z.array(imageAttachment).max(4).optional() }).meta({ id: "PendingFork" });
 export const layoutNode = z.strictObject({
   id: z.uuid(), conversationId: opaque.optional(), treePosition: treePosition.optional(), pendingFork: pendingFork.optional(), resumeEntryId: opaque.optional(), name: z.string().trim().min(1).max(80).optional(), widthShare: z.number().min(.01).max(1).optional(), empty: z.literal(true).optional(), clientManaged: z.strictObject({ type: z.literal("terminal") }).optional(), cwd: cwd.optional(),
   axis: z.enum(["horizontal", "vertical"]).optional(), ratio: z.number().min(.15).max(.85).optional(),

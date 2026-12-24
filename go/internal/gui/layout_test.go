@@ -287,3 +287,32 @@ func TestPaneSelectionDefaultsAndResetsOnTabChange(t *testing.T) {
 		t.Fatalf("returning tab selection = %s, want its first pane", a.selectedPane)
 	}
 }
+
+func TestJumpKeepsPreviewAndReusesLivePane(t *testing.T) {
+	project := uuid.New()
+	updates := make(chan func(), 4)
+	a := &app{ctx: t.Context(), api: layoutTestClient(t), name: "default", loaded: true, update: func(fn func()) { updates <- fn }, panes: make(map[uuid.UUID]*pane)}
+	conversation := protocol.Conversation{Id: "1", ProjectId: &project, Cwd: "/city-map"}
+	a.catalog.Conversations = []protocol.Conversation{conversation}
+	selectProject(&a.layout, project)
+	addTab(&a.layout, project, "Branch")
+	preview := &a.activeTab().Nodes[0]
+	preview.Empty = nil
+	preview.ConversationId = &conversation.Id
+	preview.TreePosition = &protocol.TreePosition{ConversationId: "2", EntryId: "3"}
+	id := preview.Id
+	a.panes[id] = &pane{conversation: "1", draft: "keep me", cancel: func() {}}
+	for range 2 {
+		a.jumpTo(conversation)
+		select {
+		case apply := <-updates:
+			apply()
+		case <-time.After(3 * time.Second):
+			t.Fatal("layout save timed out")
+		}
+		panes := orderedPanes(a.activeTab())
+		if len(panes) != 2 || panes[0].TreePosition == nil || panes[1].TreePosition != nil || panes[1].Id != a.revealPane || a.panes[id].draft != "keep me" {
+			t.Fatalf("jump lost preview or failed to focus live pane: %+v", panes)
+		}
+	}
+}

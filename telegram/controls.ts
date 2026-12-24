@@ -43,7 +43,26 @@ export class Controls {
         }
         text = "";
       } else {
-        text = "Use /new NAME to create a Meter Conduit and topic, or /connect to select a Meter Conduit and /list to see connected topics. In a topic, /model chooses a configured model and thinking level, /status shows work, /context shows estimated context, /workers and /queue list pages, /stop targets the current run, and /replace asks to replace an idle supervisor; /disconnect retains it and /remove deletes it after confirmation. Meter data is retained. Use /send in a topic for explicit file-export instructions. Telegram voice transcription is disabled; send text instead.";
+        text = `Meter commands
+/new NAME — create a Conduit and topic
+/connect — link an existing Conduit
+/list — show connected topics
+
+In a connected topic, send text to start work.
+/status — model, context and current work
+/codex — Codex allowance and reset times
+/model — choose a model and thinking level
+/thinking — adjust the current model’s thinking level
+/context — estimated context usage
+/workers · /queue — list workers or queued work
+/stop — stop the current run
+/send — file export instructions
+
+/rename — rename after confirmation
+/replace — replace an idle supervisor after confirmation
+/disconnect — unlink the topic
+/remove — delete the topic after confirmation, keeping Meter data
+/help — show these commands. Voice transcription is disabled.`;
       }
       if (listing) {
         const lines = listing.filter(b => this.state.isActive(b.id,b.revision)).map(b => b.line);

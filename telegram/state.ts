@@ -399,7 +399,7 @@ export class TelegramState {
         }
       }
       if (managementText) {
-        const command = /^\/(start|menu|list|connect)(?:@[A-Za-z0-9_]+)?\s*$/.exec(text);
+        const command = /^\/(start|help|menu|list|connect)(?:@[A-Za-z0-9_]+)?\s*$/.exec(text);
         if (command) {
           this.db.prepare("INSERT OR IGNORE INTO telegram_controls(bot,update_id,chat,command,thread) VALUES(?,?,?,?,?)").run(bot,update.update_id,String(m.chat!.id),command[1],m.message_thread_id?.toString() ?? null);
           accepted = true;
@@ -433,14 +433,15 @@ export class TelegramState {
       if (topicText) {
         const match=/^\/model(?:@[A-Za-z0-9_]+)?(?:\s+([0-9]{1,7}))?\s*$/.exec(text);
         const offset=Number(match?.[1]??0);
-        if(match && offset<=1000000) {
+        const thinking=/^\/thinking(?:@[A-Za-z0-9_]+)?\s*$/.test(text);
+        if((match || thinking) && offset<=1000000) {
           const result=this.db.prepare(`INSERT OR IGNORE INTO telegram_model_jobs(bot,update_id,binding,revision,kind,payload,state,created)
-            SELECT bot,?,id,revision,'picker',?,'pending',? FROM telegram_bindings WHERE bot=? AND chat=? AND thread=? AND active=1`).run(update.update_id,JSON.stringify({offset}),Date.now(),bot,String(m.chat!.id),String(m.message_thread_id));
+            SELECT bot,?,id,revision,'picker',?,'pending',? FROM telegram_bindings WHERE bot=? AND chat=? AND thread=? AND active=1`).run(update.update_id,JSON.stringify({offset,thinking}),Date.now(),bot,String(m.chat!.id),String(m.message_thread_id));
           if(result.changes===1) accepted=true;
         }
       }
       if (topicText) {
-        const command=/^\/(stop|status|context|workers|queue|replace)(?:@[A-Za-z0-9_]+)?(?:\s+([0-9]{1,7}))?\s*$/.exec(text);
+        const command=/^\/(stop|status|codex|context|workers|queue|replace)(?:@[A-Za-z0-9_]+)?(?:\s+([0-9]{1,7}))?\s*$/.exec(text);
         const offset=command?.[2] === undefined ? 0 : Number(command[2]);
         if (command && offset<=1000000 && (command[2]===undefined || command[1]==='workers' || command[1]==='queue')) {
           const result=this.db.prepare(`INSERT OR IGNORE INTO telegram_runtime_commands(bot,update_id,binding,revision,command,created,state,supervisor,target)

@@ -58,7 +58,7 @@ export class MeterClient {
     if(value.id!==data.supervisor || value.selection?.model?.provider!==data.model.provider || value.selection?.model?.modelId!==data.model.modelId || value.selection.thinkingLevel!==data.thinkingLevel) throw new Error('Invalid model change result');
     return value;
   }
-  async inspect(project:string,conduit:string,section:'context'|'workers'|'queue',offset=0) {
+  async inspect(project:string,conduit:string,section:'context'|'workers'|'queue'|'codex',offset=0) {
     uuid.parse(project);uuid.parse(conduit);z.int().min(0).max(1000000).parse(offset);
     return conduitInspect.parse(await this.call(`/v1/conduits/${project}/inspect?conduit=${encodeURIComponent(conduit)}&section=${section}&offset=${offset}`,'GET'));
   }
@@ -68,9 +68,9 @@ export class MeterClient {
     if (result.id!==project || result.conduit?.id!==conduit || result.conduit.active===expected) throw new Error('Invalid replacement result');
     return result;
   }
-  async runtime(project:string, conduit:string) {
+  async runtime(project:string, conduit:string, details=false) {
     uuid.parse(project);uuid.parse(conduit);
-    return conduitRuntime.parse(await this.call(`/v1/conduits/${project}/runtime?conduit=${encodeURIComponent(conduit)}`,'GET'));
+    return conduitRuntime.parse(await this.call(`/v1/conduits/${project}/runtime?conduit=${encodeURIComponent(conduit)}${details?'&details=1':''}`,'GET'));
   }
   async stopRun(project:string, conduit:string, supervisor:string, target:string) {
     uuid.parse(project);

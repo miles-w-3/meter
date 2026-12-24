@@ -14,7 +14,7 @@ test('owner topic commands are scoped and stop targets captured run exactly once
  const c=new RuntimeControls(state,meter,{} as TelegramTransport,'11');
  state.receive('11',command(1,'/stop',99));state.receive('11',command(2,'/stop',12,22));state.receive('11',command(3,'/stop',12,21,false));state.receive('11',command(4,'/status'));
  state.receive('11',command(5,'/stop'));state.receive('11',command(5,'/stop'));await c.runOnce();await c.runOnce();assert.equal(posts,1);
- const texts=db.prepare('SELECT text FROM telegram_outbox ORDER BY source').all().map(x=>String(x.text));assert.match(texts[0],/running.*Meter queued: 2.*failed.*offline/);assert.match(texts[1],/captured run/);
+ const texts=db.prepare('SELECT text FROM telegram_outbox ORDER BY source').all().map(x=>String(x.text));assert.match(texts[0],/Status: running/);assert.match(texts[0],/Meter queued: 2/);assert.doesNotMatch(texts[0],/offline/);assert.match(texts[1],/captured run/);
  }finally{db.close();}
 });
 test('expired, changed, ambiguous and recovered stops never replay',async()=>{
@@ -88,5 +88,40 @@ test('an older feedback read cannot overwrite a newer control observation',async
   const c=new RuntimeControls(state,meter,{sendTyping:async()=>{sent++;}} as unknown as TelegramTransport,'11');
   const pending=c.typingOnce();await entered;state.receive('11',command(1,'/status'));await c.runOnce();release();await pending;
   assert.equal(db.prepare('SELECT target FROM telegram_runtime_observations').get()?.target,'run-2');assert.equal(sent,0);
+ }finally{db.close();}
+});
+
+test('/status shows model, thinking, estimated context and overlapping queues',async()=>{
+ const {db,state}=fixture();try {
+  const meter={runtime:async()=>({...snapshot,activity:'using tools',elapsedSeconds:72}),modelPicker:async()=>({supervisor:'55',selection:{model:{provider:'test',modelId:'example'},thinkingLevel:'high'}}),inspect:async()=>({section:'context',supervisor:'55',tokens:234,window:1000,estimated:true})} as unknown as MeterClient;
+  state.receive('11',command(1,'/status'));await new RuntimeControls(state,meter,{} as TelegramTransport,'11').runOnce();
+  const output=String(db.prepare('SELECT text FROM telegram_outbox').get()?.text);
+  assert.match(output,/Status: running/);assert.match(output,/using tools · 1m 12s elapsed/);assert.match(output,/test\/example.*thinking high/);assert.match(output,/estimated 234 tokens \/ 1000/);assert.match(output,/Meter queued: 2.*Relay outstanding: 0.*overlap/);
+ }finally{db.close();}
+});
+
+test('/status degrades safely when detail reads fail or reference a replacement',async()=>{
+ const {db,state}=fixture();try {
+  const meter={runtime:async()=>({...snapshot,failure:'secret failure',lastReason:'secret reason'}),modelPicker:async()=>({supervisor:'56',selection:{model:{provider:'private',modelId:'other'},thinkingLevel:'high'}}),inspect:async()=>{throw new Error('private details');}} as unknown as MeterClient;
+  state.receive('11',command(1,'/status'));await new RuntimeControls(state,meter,{} as TelegramTransport,'11').runOnce();
+  const output=String(db.prepare('SELECT text FROM telegram_outbox').get()?.text);assert.match(output,/Model: unavailable/);assert.match(output,/Context: unavailable/);assert.match(output,/run failed/);assert.doesNotMatch(output,/secret|private|other/);
+ }finally{db.close();}
+});
+
+test('revocation during status detail reads suppresses the response',async()=>{
+ const {db,state,binding}=fixture();try {
+  let release!:()=>void,started!:()=>void;const gate=new Promise<void>(r=>release=r),entered=new Promise<void>(r=>started=r);
+  const meter={runtime:async()=>({...snapshot,activity:'using tools',elapsedSeconds:72}),modelPicker:async()=>{started();await gate;return {supervisor:'55',selection:{model:null,thinkingLevel:'off'}};},inspect:async()=>({section:'context',supervisor:'55',tokens:0,window:null})} as unknown as MeterClient;
+  state.receive('11',command(1,'/status'));const pending=new RuntimeControls(state,meter,{} as TelegramTransport,'11').runOnce();await entered;state.revoke(binding);release();await pending;
+  assert.equal(db.prepare('SELECT COUNT(*) AS n FROM telegram_outbox').get()?.n,0);
+ }finally{db.close();}
+});
+test('/codex only reads provider usage for the owner in a bound topic',{timeout:5000},async()=>{
+ const {db,state}=fixture();try {
+  let reads=0;
+  const meter={inspect:async(p:string,c:string,section:string)=>{reads++;assert.deepEqual([p,c,section],[project,conduit,'codex']);return {section,summary:'5h: 80% remaining'};}} as unknown as MeterClient;
+  state.receive('11',command(1,'/codex',99));state.receive('11',command(2,'/codex',12,22));state.receive('11',command(3,'/codex'));
+  await new RuntimeControls(state,meter,{} as TelegramTransport,'11').runOnce();
+  assert.equal(reads,1);assert.equal(db.prepare('SELECT text FROM telegram_outbox').get()?.text,'5h: 80% remaining');
  }finally{db.close();}
 });

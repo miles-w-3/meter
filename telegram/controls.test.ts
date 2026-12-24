@@ -37,11 +37,11 @@ test("owner-only root commands are durable, registered, deduplicated, and exclud
     const fake=new Fake(),relay=new Relay("11",s.store(),fake);
     const meter={describeConduit:async()=>({name:"Personal",active:"1"})} as unknown as MeterClient;
     const controls=new Controls(s,meter,fake,"11");
-    fake.updates=[root(1,99,12,"/start"),root(2,12,12,"/start"),root(3,12,12,"/menu"),root(4,12,12,"/list"),root(5,12,13,"/list")];
+    fake.updates=[root(1,99,12,"/start"),root(2,12,12,"/start"),root(3,12,12,"/help"),root(4,12,12,"/list"),root(5,12,13,"/list")];
     await relay.connect();await relay.pollOnce();await relay.pollOnce();
     assert.equal(fake.commands,1); assert.equal(s.controls("11").length,3);
     await controls.runOnce();await controls.runOnce();
-    assert.equal(fake.roots.length,3);assert.match(fake.roots[2],/Personal — topic 21/);
+    assert.equal(fake.roots.length,3);assert.match(fake.roots[1],/\/codex[\s\S]*\/thinking/);assert.match(fake.roots[2],/Personal — topic 21/);
     s.revoke(a);fake.updates.push(root(6,12,12,"/list"));
     // No callback operations are enabled, including stale/replayed ones.
     fake.updates.push({update_id:7,callback_query:{from:{id:12},data:"old-button"}} as unknown as TelegramUpdate);

@@ -145,13 +145,14 @@ export const recalledMessage = z.object({ content: z.string(), images: z.array(i
 export const userMessage = z.object({ content: z.string(), images: z.array(imageAttachment) }).meta({ id: "UserMessage" });
 export const receipt = z.object({ submissionId: opaque }).meta({ id: "Receipt" });
 export const conduitInspect = z.discriminatedUnion('section',[
+  z.object({section:z.literal('codex'),summary:z.string().min(1).max(3000)}),
   z.object({section:z.literal('context'),supervisor:opaque,tokens:z.int().nonnegative(),window:z.int().positive().nullable(),estimated:z.literal(true)}),
   z.object({section:z.literal('workers'),supervisor:opaque,total:z.int().nonnegative(),offset:z.int().nonnegative(),more:z.boolean(),items:z.array(z.object({id:opaque,status:z.enum(['running','idle','failed']),pending:z.int().nonnegative()}))}),
   z.object({section:z.literal('queue'),supervisor:opaque,total:z.int().nonnegative(),offset:z.int().nonnegative(),more:z.boolean(),items:z.array(z.object({id:opaque,mode:z.string()}))}),
 ]);
 export const conduitModelChange = selectionChange.extend({conduit:z.uuid(),supervisor:z.string().regex(/^[1-9][0-9]*$/)}).meta({id:'ConduitModelChange'});
 export const conduitModelPicker = z.object({conduit:z.uuid(),supervisor:z.string().regex(/^[1-9][0-9]*$/),selection,models:modelInventory.shape.models}).meta({id:'ConduitModelPicker'});
-export const conduitRuntime = z.object({ conduit: z.uuid(), supervisor: z.string().regex(/^[1-9][0-9]*$/), status: z.enum(['idle','running','failed']), runId: z.string().min(1).optional(), pending: z.int().nonnegative(), failure: z.string().optional(), lastStatus: z.string().optional(), lastReason: z.string().optional() });
+export const conduitRuntime = z.object({ activity:z.enum(['using tools','generating','working']).optional(), elapsedSeconds:z.int().nonnegative().optional(), conduit: z.uuid(), supervisor: z.string().regex(/^[1-9][0-9]*$/), status: z.enum(['idle','running','failed']), runId: z.string().min(1).optional(), pending: z.int().nonnegative(), failure: z.string().optional(), lastStatus: z.string().optional(), lastReason: z.string().optional() });
 export const conduitStop = z.strictObject({ conduit: z.uuid(), supervisor: z.string().regex(/^[1-9][0-9]*$/), target: z.string().min(1).max(200) });
 export const abortInput = z.strictObject({ target: opaque }).meta({ id: "AbortInput" });
 export const problem = z.object({ code: z.string(), message: z.string() }).meta({ id: "Problem" });

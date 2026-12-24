@@ -89,3 +89,13 @@ test('one keyboard shows Astra first, navigates back and cancels without applyin
   }
   assert.deepEqual(edits,[null,42,42,42]);assert.equal(rows.length,0);assert.equal(f.posts,0);
 });
+test('/thinking opens only supported levels for the current model',{timeout:5000},async()=>{
+ const f=setup();try {
+  f.snapshot.selection.model.modelId='new';
+  f.state.receive('11',msg(1,'/thinking',99));f.state.receive('11',msg(2,'/thinking',12,22));
+  await f.actions.runOnce();assert.equal(f.options.length,0);
+  f.state.receive('11',msg(3,'/thinking'));await f.actions.runOnce();
+  assert.deepEqual(f.options.map(o=>o.label),['✓ Off','High','← Back','Cancel']);
+  f.state.receive('11',tap(4,f.options[1].token));await f.actions.runOnce();assert.equal(f.posts,1);
+ }finally{f.db.close();}
+});

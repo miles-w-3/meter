@@ -17,6 +17,7 @@ import { createCatalog } from "./catalog.ts";
 import { deliverBackground, discardBackground, enqueueBackground, recoverBackground } from "./background-queue.ts";
 import { admitNotification, conduitNotification, NotificationBusy } from "./notifications.ts";
 import "./oauth-setup.ts";
+import { fetchCodexUsage } from "./codex-usage.ts";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { existsSync } from "node:fs";
 import { chmod, lstat, mkdir, readFile, realpath, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
@@ -823,7 +824,17 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   const inspect = url.pathname.match(/^\/v1\/conduits\/([a-f0-9-]+)\/inspect$/);
   if (inspect && req.method==='GET') {
     const expected=url.searchParams.get('conduit'),section=url.searchParams.get('section'),raw=url.searchParams.get('offset') ?? '0';
-    if (!expected || !/^[a-f0-9-]{36}$/i.test(expected) || !['context','workers','queue'].includes(section ?? '') || !/^(0|[1-9][0-9]{0,6})$/.test(raw) || Number(raw)>1000000) throw new Problem(400,'invalid_inspect','Invalid inspection parameters');
+    if (!expected || !/^[a-f0-9-]{36}$/i.test(expected) || !['context','workers','queue','codex'].includes(section ?? '') || !/^(0|[1-9][0-9]{0,6})$/.test(raw) || Number(raw)>1000000) throw new Problem(400,'invalid_inspect','Invalid inspection parameters');
+    if (section==='codex') {
+      // Never hold the session gate during provider I/O.
+      const check=()=>withSessionGate(async()=>{
+        if (group(inspect[1]).id!==expected) throw new Problem(409,'stale_conduit','Conduit changed');
+      });
+      await check();
+      const summary=await fetchCodexUsage(models);
+      await check();
+      return reply(res,200,{section,summary});
+    }
     const offset=Number(raw),limit=10;
     const result=await withSessionGate(async()=>{
       const g=group(inspect[1]);
@@ -855,7 +866,16 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       if (g.id!==expected) throw new Problem(409,'stale_conduit','Conduit changed');
       const supervisor=g.lineage.at(-1)!.conversation;
       const current=await state(supervisor);
-      return {conduit:g.id,supervisor,status:current.status,runId:current.runId,pending:current.pending,failure:current.failure,lastStatus:current.last?.status,lastReason:current.last?.reason};
+      let elapsedSeconds:number|undefined,activity:string|undefined;
+      if (current.runId && url.searchParams.get('details')==='1') {
+        const live=await harness.snapshot(LiveDoc,(await conversationFor(supervisor)).id,context);
+        if (live?.run && String(live.run.taskId)===current.runId) {
+          activity=live.tools?.length ? 'using tools' : live.generation ? 'generating' : 'working';
+          const task=await harness.getTask(live.run.taskId,context).catch(()=>undefined);
+          if (task?.startedAt!=null) elapsedSeconds=Math.max(0,Math.floor((Date.now()-task.startedAt)/1000));
+        }
+      }
+      return {conduit:g.id,supervisor,activity,elapsedSeconds,status:current.status,runId:current.runId,pending:current.pending,failure:current.failure,lastStatus:current.last?.status,lastReason:current.last?.reason};
     });
     return reply(res,200,result);
   }

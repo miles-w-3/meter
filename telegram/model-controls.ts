@@ -4,7 +4,7 @@ import { MeterApiError, MeterClient } from './meter-client.ts';
 import { TelegramRateLimit, type TelegramTransport } from './relay.ts';
 import { TelegramState } from './state.ts';
 
-const page=z.object({offset:z.int().min(0).max(1000000),provider:z.string().optional()});
+const page=z.object({offset:z.int().min(0).max(1000000),provider:z.string().optional(),thinking:z.boolean().optional()});
 const pageSize=12;
 const levelName=(s:string)=>s==='xhigh'?'XHigh':s.charAt(0).toUpperCase()+s.slice(1);
 function title(id:string) {
@@ -53,6 +53,12 @@ export class ModelControls {
     }
     this.state.finishModelJob(this.bot,job.update_id,job.binding,job.revision,text,outcome);
   }
+  private async levels(job:Job,snapshot:Awaited<ReturnType<MeterClient['modelPicker']>>,selected:z.infer<typeof choice>,back?:z.infer<typeof page>) {
+    const model=snapshot.models.find(m=>m.provider===selected.model.provider && m.modelId===selected.model.modelId);
+    if(!model || !model.thinkingLevels.length){await this.finish(job,'That model is no longer configured or available. Send /model again.');return;}
+    const items=model.thinkingLevels.map(level=>({label:(level===snapshot.selection.thinkingLevel && model.modelId===selected.expected.model?.modelId?'✓ ':'')+levelName(level),kind:'apply' as const,payload:JSON.stringify({...selected,thinkingLevel:level})}));
+    await this.offer(job,`${title(model.modelId)} · Select thinking level`,items,[nav('← Back',back?.offset??0,back?.provider)]);
+  }
   async runOnce() {
     for(const job of this.state.modelJobs(this.bot)) {
       if(job.kind!=='apply' && !this.state.botRateReady(this.bot)) continue;
@@ -62,9 +68,14 @@ export class ModelControls {
         if(job.kind==='cancel') {
           await this.finish(job,'Model selection cancelled.');
         } else if(job.kind==='picker') {
-          const {offset,provider}=page.parse(JSON.parse(job.payload));
+          const {offset,provider,thinking}=page.parse(JSON.parse(job.payload));
           const snapshot=await this.meter.modelPicker(job.project,job.conduit);
           const current=snapshot.selection.model;
+          if (thinking) {
+            if (!current) await this.finish(job,'Choose a model with /model first.');
+            else await this.levels(job,snapshot,{supervisor:snapshot.supervisor,expected:snapshot.selection,model:current});
+            continue;
+          }
           const providers=[...new Set(snapshot.models.map(m=>m.provider))];
           const pickProvider=providers.length>1 && !provider;
           const activeProvider=provider ?? providers[0];
@@ -88,10 +99,7 @@ export class ModelControls {
           const {back,...selected}=choice.extend({back:page.optional()}).parse(JSON.parse(job.payload));const snapshot=await this.meter.modelPicker(job.project,job.conduit);
           if(!this.state.isActive(job.binding,job.revision)) continue;
           if(snapshot.supervisor!==selected.supervisor || JSON.stringify(snapshot.selection)!==JSON.stringify(selected.expected)) {await this.finish(job,'The supervisor or selection changed. Send /model again.');continue;}
-          const model=snapshot.models.find(m=>m.provider===selected.model.provider && m.modelId===selected.model.modelId);
-          if(!model || !model.thinkingLevels.length){await this.finish(job,'That model is no longer configured or available. Send /model again.');continue;}
-          const items=model.thinkingLevels.map(level=>({label:(level===snapshot.selection.thinkingLevel && model.modelId===selected.expected.model?.modelId?'✓ ':'')+levelName(level),kind:'apply' as const,payload:JSON.stringify({...selected,thinkingLevel:level})}));
-          await this.offer(job,`${title(model.modelId)} · Select thinking level`,items,[nav('← Back',back?.offset??0,back?.provider)]);
+          await this.levels(job,snapshot,selected,back);
         } else {
           const selected=apply.parse(JSON.parse(job.payload));
           if(Date.now()-job.created>30000) {await this.finish(job,'Model selection expired before it could be applied. Send /model again.');continue;}

@@ -133,6 +133,7 @@ export class TelegramHttp implements TelegramTransport {
   createForumTopic(chat: string, name: string) { return this.call<{ message_thread_id: number }>("createForumTopic", { chat_id: chat, name }); }
   getUpdates(offset: number, signal?: AbortSignal) { return this.call<TelegramUpdate[]>("getUpdates", { offset, timeout: 30, allowed_updates: ["message", "callback_query"] },signal); }
   async setMyCommands() { await this.call("setMyCommands", { commands: [
+    {command:"help",description:"List commands"}, {command:"thinking",description:"Change thinking level"}, {command:"codex",description:"Show Codex allowance and resets"},
     {command:"start",description:"Show help"}, {command:"menu",description:"Show controls"}, {command:"list",description:"List connected Conduits"}, {command:"send",description:"Send a file from this Conduit export directory"},
     {command:"connect",description:"Connect a Conduit"}, {command:"new",description:"Create a Conduit and topic"}, {command:"rename",description:"Rename this Conduit after confirmation"},
     {command:"model",description:"Choose model and thinking"}, {command:"status",description:"Show topic work status"}, {command:"context",description:"Show estimated context usage"}, {command:"workers",description:"List workers"}, {command:"queue",description:"List queued work"}, {command:"replace",description:"Replace idle supervisor after confirmation"}, {command:"stop",description:"Stop the current run"},

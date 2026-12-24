@@ -20,13 +20,14 @@ export class RuntimeControls {
       let posted=false, message:string;
       try {
         if (job.command==='stop' && Date.now()-job.created>15000) throw new Error('expired');
-        const parsed=/^(context|workers|queue)(?::([0-9]+))?$/.exec(job.command);
+        const parsed=/^(context|workers|queue|codex)(?::([0-9]+))?$/.exec(job.command);
         if (parsed) {
-          const section=parsed[1] as 'context'|'workers'|'queue', offset=Number(parsed[2] ?? 0);
+          const section=parsed[1] as 'context'|'workers'|'queue'|'codex', offset=Number(parsed[2] ?? 0);
           const result=await this.meter.inspect(job.project,job.conduit,section,offset);
           if (result.section!==section) throw new Error('Mismatched inspection response');
           if (!this.state.isActive(job.binding,job.revision)) continue;
-          if (result.section==='context') message=`Context: estimated ${result.tokens} tokens${result.window===null ? '; model window unavailable' : ` of ${result.window} model window`}. Supervisor ${result.supervisor}.`;
+          if (result.section==='codex') message=result.summary;
+          else if (result.section==='context') message=`Context: estimated ${result.tokens} tokens${result.window===null ? '; model window unavailable' : ` of ${result.window} model window`}. Supervisor ${result.supervisor}.`;
           else {
             const lines=result.items.map(item=>result.section==='workers' && 'status' in item ? `${item.id}: ${item.status}, queued ${item.pending}` : `${item.id}: ${'mode' in item ? item.mode : ''}`);
             message=`${result.section==='workers'?'Workers':'Queue'}: ${result.total} total, offset ${result.offset}.\n${lines.length ? lines.join('\n') : '(none)'}`;
@@ -36,7 +37,7 @@ export class RuntimeControls {
           continue;
         }
         const observation=this.beginObservation(job.binding);
-        const current=await this.meter.runtime(job.project,job.conduit);
+        const current=await this.meter.runtime(job.project,job.conduit,job.command==='status');
         if (!this.state.isActive(job.binding,job.revision)) continue;
         if (this.observations.get(job.binding)===observation) this.state.observeRuntime(job.binding,job.revision,current.supervisor,current.status==='running' ? current.runId ?? null : null);
         if (job.command==='replace') {
@@ -58,9 +59,26 @@ export class RuntimeControls {
             continue;
           }
         } else if (job.command==='status') {
-          const reason=current.lastReason ? ` Last result: ${current.lastStatus ?? 'unknown'} — ${current.lastReason.slice(0,500)}.` : current.lastStatus ? ` Last result: ${current.lastStatus}.` : '';
-          const failure=current.failure ? ` Error: ${current.failure.slice(0,500)}. Review Meter and retry when resolved.` : '';
-          message=`Status: ${current.status}. Meter queued: ${current.pending}. Relay outstanding: ${this.state.localQueued(job.binding,job.revision)}.${failure}${reason}`;
+          // These are separate best-effort snapshots. Do not associate data from
+          // a replacement supervisor with the runtime we just observed.
+          const [modelResult,contextResult]=await Promise.allSettled([
+            Promise.resolve().then(()=>this.meter.modelPicker(job.project,job.conduit)),
+            Promise.resolve().then(()=>this.meter.inspect(job.project,job.conduit,'context',0)),
+          ]);
+          if (!this.state.isActive(job.binding,job.revision)) continue;
+          const model=modelResult.status==='fulfilled' && modelResult.value.supervisor===current.supervisor ? modelResult.value.selection : undefined;
+          const context=contextResult.status==='fulfilled' && contextResult.value.section==='context' && contextResult.value.supervisor===current.supervisor ? contextResult.value : undefined;
+          const safe=(value:string)=>Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f]/g,' ')).slice(0,100).join('');
+          const selected=model ? model.model ? `${safe(model.model.provider)}/${safe(model.model.modelId)} · thinking ${safe(model.thinkingLevel)}` : `none · thinking ${safe(model.thinkingLevel)}` : 'unavailable';
+          const usage=context ? `estimated ${context.tokens} tokens${context.window===null ? ' (model window unavailable)' : ` / ${context.window}`}` : 'unavailable';
+          // A submission is counted as relay outstanding even when Meter has
+          // admitted it; the two numbers are not additive.
+          const lines=[`Status: ${current.status}.`,`Model: ${selected}.`,`Context: ${usage}.`,`Meter queued: ${current.pending}. Relay outstanding: ${this.state.localQueued(job.binding,job.revision)} (may overlap).`];
+          const seconds=current.elapsedSeconds;
+          if (current.activity) lines.splice(1,0,`Activity: ${current.activity}${seconds===undefined ? '' : ` · ${Math.floor(seconds/60)}m ${seconds%60}s elapsed`}.`);
+          else if (current.lastStatus && ['done','unanswered','queued','placed'].includes(current.lastStatus)) lines.push(`Last request: ${current.lastStatus}.`);
+          if (current.failure) lines.push('A run failed. Review Meter before retrying.');
+          message=lines.join('\n');
         } else if (!job.supervisor) {
           message='No recent run observation was available. Check /status, then send /stop again if needed.';
         } else if (!job.target) {

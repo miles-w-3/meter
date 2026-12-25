@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	tea "charm.land/bubbletea/v2"
 	"context"
 	"encoding/base64"
@@ -33,7 +34,7 @@ func attach(endpoint string, r request) (context.CancelFunc, error) {
 	go func() { defer cancel(); readFrames(ctx, conn, w, sizes) }()
 	go func() {
 		defer cancel()
-		if err := runPaneSized(ctx, in, conn, r.Size.Columns, r.Size.Rows, sizes); err != nil && ctx.Err() == nil {
+		if err := runPaneWithEnv(ctx, in, rexOutput{conn}, r.Size.Columns, r.Size.Rows, sizes, r.Env); err != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
 	}()
@@ -68,4 +69,19 @@ func readFrames(ctx context.Context, c io.Reader, w io.Writer, sizes chan<- tea.
 			}
 		}
 	}
+}
+
+// Bubble Tea assumes non-TTY streams translate LF to CRLF. Rex uses a raw socket.
+type rexOutput struct{ io.Writer }
+
+func (w rexOutput) Write(p []byte) (int, error) {
+	if !bytes.Contains(p, []byte{'\n'}) {
+		return w.Writer.Write(p)
+	}
+	b := bytes.ReplaceAll(p, []byte("\n"), []byte("\r\n"))
+	_, err := w.Writer.Write(b)
+	if err != nil {
+		return 0, err
+	}
+	return len(p), nil
 }

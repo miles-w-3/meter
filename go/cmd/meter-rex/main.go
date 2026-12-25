@@ -12,6 +12,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
+
+	"github.com/charmbracelet/colorprofile"
+	"github.com/charmbracelet/x/ansi"
+	"pi-workspace.local/workspace/internal/protocol"
+	"pi-workspace.local/workspace/internal/theme"
 
 	tea "charm.land/bubbletea/v2"
 	"pi-workspace.local/workspace/internal/client"
@@ -21,6 +27,7 @@ import (
 const apiRevision = 69
 
 type request struct {
+	Env          []string                    `json:"env"`
 	Seq          uint64                      `json:"seq"`
 	DataEndpoint string                      `json:"data_endpoint"`
 	Token        string                      `json:"token"`
@@ -58,6 +65,9 @@ func pluginMain() error {
 	}
 	defer in.Close()
 	defer out.Close()
+	if err := configureTheme(); err != nil {
+		return err
+	}
 	return serve(in, out)
 }
 
@@ -171,6 +181,10 @@ func runPane(ctx context.Context, in io.Reader, out io.Writer) error {
 // A nil or closed sizes channel leaves the last size in effect. The caller owns
 // the streams and channel; cancel ctx when the pane is closed.
 func runPaneSized(ctx context.Context, in io.Reader, out io.Writer, width, height int, sizes <-chan tea.WindowSizeMsg) error {
+	return runPaneWithEnv(ctx, in, out, width, height, sizes, nil)
+}
+
+func runPaneWithEnv(ctx context.Context, in io.Reader, out io.Writer, width, height int, sizes <-chan tea.WindowSizeMsg, streamEnv []string) error {
 	if width <= 0 || height <= 0 {
 		return errors.New("pane dimensions must be positive")
 	}
@@ -209,12 +223,16 @@ func runPaneSized(ctx context.Context, in io.Reader, out io.Writer, width, heigh
 	}
 	paneCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	app := tui.NewApp(paneCtx, api, info, tui.Options{Workspace: "default"}, start)
+	options := paneOptions(paneCtx, info.Capabilities, api.Tools)
+	env := paneEnvironment(os.Environ(), streamEnv)
+	profile, dumb := paneProfile(env)
+	app := tui.NewApp(paneCtx, api, info, options, start)
+	model := &paneModel{app: app, plain: profile == colorprofile.Ascii, dumb: dumb}
 	// Hide any Fd method on caller-owned streams: Bubble Tea must not probe,
 	// resize, or change the mode of a real terminal belonging to the host.
 	input := struct{ io.Reader }{in}
 	output := struct{ io.Writer }{out}
-	program := tea.NewProgram(app, tea.WithContext(paneCtx), tea.WithInput(input), tea.WithOutput(output), tea.WithWindowSize(width, height), tea.WithoutSignalHandler())
+	program := tea.NewProgram(model, tea.WithContext(paneCtx), tea.WithInput(input), tea.WithOutput(output), tea.WithWindowSize(width, height), tea.WithEnvironment(env), tea.WithColorProfile(profile), tea.WithoutSignalHandler())
 	if sizes != nil {
 		go forwardSizes(paneCtx, sizes, program.Send)
 	}
@@ -241,4 +259,110 @@ func forwardSizes(ctx context.Context, sizes <-chan tea.WindowSizeMsg, send func
 			}
 		}
 	}
+}
+
+// Rex supplies environment per terminal.open. Merge without changing process
+// environment: several panes can be active at once.
+func paneEnvironment(base []string, overrides []string) []string {
+	values := make(map[string]string, len(base)+len(overrides))
+	for _, pair := range base {
+		if key, value, ok := strings.Cut(pair, "="); ok {
+			values[key] = value
+		}
+	}
+	for _, pair := range overrides {
+		key, value, ok := strings.Cut(pair, "=")
+		if ok && key != "" && !strings.ContainsRune(key, '\x00') && !strings.ContainsRune(value, '\x00') {
+			values[key] = value
+		}
+	}
+	result := make([]string, 0, len(values))
+	for key, value := range values {
+		result = append(result, key+"="+value)
+	}
+	return result
+}
+
+func paneProfile(env []string) (colorprofile.Profile, bool) {
+	term, noColor := "", false
+	for _, item := range env {
+		key, value, _ := strings.Cut(item, "=")
+		if key == "TERM" {
+			term = value
+		}
+		if key == "NO_COLOR" {
+			noColor = true
+		}
+	}
+	dumb := term == "dumb"
+	if dumb || noColor {
+		return colorprofile.Ascii, dumb
+	}
+	return colorprofile.TrueColor, false
+}
+
+type paneModel struct {
+	app         *tui.App
+	plain, dumb bool
+}
+
+func (m *paneModel) Init() tea.Cmd { return m.app.Init() }
+func (m *paneModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	_, cmd := m.app.Update(msg)
+	return m, cmd
+}
+func (m *paneModel) View() tea.View {
+	v := m.app.View()
+	if m.plain {
+		v.Content = ansi.Strip(v.Content)
+		v.BackgroundColor = nil
+		v.ForegroundColor = nil
+	}
+	if m.dumb {
+		v.AltScreen = false
+		v.MouseMode = tea.MouseModeNone
+		v.KeyboardEnhancements = tea.KeyboardEnhancements{}
+	}
+	return v
+}
+
+// Theme is process-wide in the TUI, so resolve it once before any panes start.
+func configureTheme() error {
+	if name := os.Getenv(theme.EnvVar); name != "" {
+		return theme.Use(name)
+	}
+	data := os.Getenv("METER_HOME")
+	if data == "" {
+		config, err := os.UserConfigDir()
+		if err != nil {
+			return err
+		}
+		data = filepath.Join(config, "meter")
+	}
+	file, err := os.ReadFile(filepath.Join(data, "theme"))
+	if errors.Is(err, os.ErrNotExist) {
+		return theme.Use("")
+	}
+	if err == nil {
+		_, err = theme.Lookup(strings.TrimSpace(string(file)))
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "meter: ignoring saved theme:", err)
+		return theme.Use("")
+	}
+	return theme.Use(strings.TrimSpace(string(file)))
+}
+
+func paneOptions(ctx context.Context, capabilities []string, fetch func(context.Context) (protocol.ToolsStatus, error)) tui.Options {
+	options := tui.Options{Workspace: "default"}
+	for _, capability := range capabilities {
+		if capability == "tool-settings" {
+			settingsCtx, stop := context.WithTimeout(ctx, time.Second)
+			status, err := fetch(settingsCtx)
+			stop()
+			options.HideThinking = err == nil && status.ShowThinking != nil && !*status.ShowThinking
+			break
+		}
+	}
+	return options
 }

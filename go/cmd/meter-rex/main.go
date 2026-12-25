@@ -21,6 +21,7 @@ import (
 const apiRevision = 69
 
 type request struct {
+	Seq          uint64                      `json:"seq"`
 	DataEndpoint string                      `json:"data_endpoint"`
 	Token        string                      `json:"token"`
 	Size         struct{ Columns, Rows int } `json:"size"`
@@ -111,7 +112,12 @@ func serve(in io.Reader, out io.Writer) error {
 				blocks[req.BlockID] = true
 				reply["result"] = map[string]any{"ui": []string{"terminal"}}
 			}
-		case "block.event", "stopping", "cancel":
+		case "block.event", "block.action":
+			if err := encoder.Encode(map[string]any{"type": "ack", "block_id": req.BlockID, "seq": req.Seq}); err != nil {
+				return err
+			}
+			continue
+		case "stopping", "cancel":
 			continue
 		case "terminal.open":
 			if !blocks[req.BlockID] {

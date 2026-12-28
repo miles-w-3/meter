@@ -169,3 +169,9 @@ func TestRawRexOutput(t *testing.T) {
 		t.Fatalf("write %d %v: %q", n, err, out.String())
 	}
 }
+
+func TestRemotePaneDisablesHostMicrophone(t *testing.T) {
+	if !paneOptions(context.Background(), []string{"dictation"}, nil).NoDictation {
+		t.Fatal("remote pane enabled host microphone")
+	}
+}

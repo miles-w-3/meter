@@ -19,6 +19,7 @@ import (
 )
 
 type Options struct {
+	NoDictation          bool // Remote clients must not activate the host microphone.
 	NoMouse, Transparent bool
 	HideThinking         bool
 	Workspace            string
@@ -88,7 +89,7 @@ func New(ctx context.Context, api *client.Client, conversation protocol.Conversa
 	for _, capability := range info.Capabilities {
 		switch capability {
 		case "dictation":
-			m.mayDictate = true
+			m.mayDictate = !options.NoDictation
 		case "abort-target":
 			m.mayAbort = true
 		case "retry-submit":

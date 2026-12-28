@@ -354,7 +354,7 @@ func configureTheme() error {
 }
 
 func paneOptions(ctx context.Context, capabilities []string, fetch func(context.Context) (protocol.ToolsStatus, error)) tui.Options {
-	options := tui.Options{Workspace: "default"}
+	options := tui.Options{Workspace: "default", NoDictation: true}
 	for _, capability := range capabilities {
 		if capability == "tool-settings" {
 			settingsCtx, stop := context.WithTimeout(ctx, time.Second)

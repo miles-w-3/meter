@@ -15,7 +15,7 @@ export function submitScheduled(c: Conversation, key: string, name: string, text
   return c.commit(async tx => {
     const row = await tx.doc(receipts, key, key);
     if (!row.submission) {
-      const submission = await c.submit(tx, {
+      const submission = await c.admit(tx, {
         type: "input", requestId: "schedule/" + key, whenBusy: "followUp",
         entry: { kind: "meter.schedule", data: { key, name, due, creator } },
         content: "[Scheduled · " + name + " · " + new Date(due).toISOString() + " · " + creator + "]\n" + text,

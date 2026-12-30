@@ -23,7 +23,7 @@ export async function stageNotification(tx: Tx, c: Conversation, inbox: InboxSta
 // A continue must precede any table write in its transaction. It places the
 // already staged inbox entries, retaining the harness's queue boundary rules.
 export async function continueNotifications(tx: Tx, c: Conversation) {
-  return c.submit(tx, { type: "continue" });
+  return c.admit(tx, { type: "continue" });
 }
 
 export function conduitNotification(data: { results: JsonObject[]; remaining: number }): Notification {
@@ -36,7 +36,7 @@ export class NotificationBusy extends Error {}
 // Atomic idle admission. The durable runtime's input admission creates the
 // request-id-bearing submission, places its typed entry and starts the run in
 // one commit. Staging then calling continue is not supported in one commit:
-// submit(tx, ...) rejects any preceding table write.
+// admit(tx, ...) rejects any preceding table write.
 export function admitNotification(c: Conversation, requestId: string, notification: Notification, validate?: () => Promise<void>) {
   return c.commit(async tx => {
     const existing = await tx.submissionByRequest(c.id, requestId);
@@ -48,6 +48,6 @@ export function admitNotification(c: Conversation, requestId: string, notificati
     const inbox = await tx.doc(InboxDoc, c.id);
     if (live.run || inbox.items.length) throw new NotificationBusy("Conversation has an active run or queued input");
     await validate?.();
-    return c.submit(tx, { type: "input", requestId, ...notification, whenBusy: "reject" });
+    return c.admit(tx, { type: "input", requestId, ...notification, whenBusy: "reject" });
   }, context);
 }

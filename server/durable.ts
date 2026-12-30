@@ -181,6 +181,7 @@ export async function openHarness(db: string, provider: Provider, webSearch?: We
         if (contents.ok && !contents.value.includes("\0")) before = contents.value;
       }
       const result = await write.execute(args, api, context);
+      if (result.kind === "sleep" || result.kind === "wait") return result;
       return before === undefined || before === args.content ? result : {
         ...result, details: { writeDiffs: [{ path: args.path, before, after: args.content }] },
       };
@@ -209,6 +210,7 @@ export async function openHarness(db: string, provider: Provider, webSearch?: We
         }
         throw error;
       }
+      if (result.kind === "sleep" || result.kind === "wait") return result;
       if (!before) return { ...result, details: { computedDiffs: [], diffIncomplete: true } };
       const after = await snapshot(root, before).catch(() => undefined);
       if (!after) return { ...result, details: { computedDiffs: [], diffIncomplete: true } };
@@ -323,7 +325,7 @@ export async function admit(conversation: Conversation, input: z.infer<typeof su
     return admitWithReceipt(fingerprint,receipt.fingerprint,receipt.submissionId || undefined,async () => {
       await validate?.(tx, conversation.id);
       await onAdmit?.(tx, conversation.id);
-      const submission = await conversation.submit(tx, {
+      const submission = await conversation.admit(tx, {
         type: "input", requestId: input.requestId,
         content: userContent(input.content, input.images),
         whenBusy: input.mode === "prompt" ? "reject" : input.mode === "steer" ? "steer" : "followUp",

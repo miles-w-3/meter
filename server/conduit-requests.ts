@@ -28,7 +28,7 @@ export function submitConduitRequest(c: Conversation, conduit: string, request: 
       if (!g || g.lineage.at(-1)?.conversation !== String(c.id)) throw new NavigationBusy("Supervisor changed");
       const agent=await tx.doc(AgentDoc,c.id);
       await validate(agent.model);
-      const submission = await c.submit(tx, { type:"input", requestId:`conduit-request/${key}`, content: userContent(content, images), whenBusy:"followUp" });
+      const submission = await c.admit(tx, { type:"input", requestId:`conduit-request/${key}`, content: userContent(content, images), whenBusy:"followUp" });
       return {conversation:String(c.id),submission:String(submission)};
     },value=>{row.fingerprint=fingerprint;row.conversation=value.conversation;row.submission=value.submission;},"Request ID already used with different content");
   },context);

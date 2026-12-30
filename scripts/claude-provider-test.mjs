@@ -88,8 +88,8 @@ try {
   await opened.closeClaude();
   // Simulate a database from before pi.provider was introduced.
   const db = new DatabaseSync(join(root, "db.sqlite"));
-  db.prepare("DELETE FROM document_revisions WHERE document_id IN (SELECT id FROM documents WHERE json_extract(kind, '$') = 'pi.provider' AND owner_id = ?)").run(conversationId);
-  const deleted = db.prepare("DELETE FROM documents WHERE json_extract(kind, '$') = 'pi.provider' AND owner_id = ?").run(conversationId);
+  db.prepare("DELETE FROM document_revisions WHERE document_id IN (SELECT id FROM documents WHERE kind = 'pi.provider' AND owner_id = ?)").run(conversationId);
+  const deleted = db.prepare("DELETE FROM documents WHERE kind = 'pi.provider' AND owner_id = ?").run(conversationId);
   assert.equal(deleted.changes, 1);
   db.close();
   opened = await openHarness(join(root, "db.sqlite"), "", undefined, { claudeEnabled: true });

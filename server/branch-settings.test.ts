@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT as context } from '@earendil-works/chord/context';
-import type { Conversation } from '@earendil-works/pi-durable';
+import { AgentDoc, type Conversation } from '@earendil-works/pi-durable';
 import { branchSettings } from './branch-settings.ts';
 import { completedFork, forkAndAdmit, openHarness } from './durable.ts';
 
@@ -18,8 +18,8 @@ test('fork settings apply before first admission, leave parent unchanged and fen
   const input={requestId:'branch-settings-1',mode:'prompt' as const,content:'next',cwd:childDir,selection:{model:{provider:'faux',modelId:'faux-1'},thinkingLevel:'high' as const}};
   let initialized=0,validated=0;
   const apply=branchSettings(input,{cwd:async value=>{initialized++;return realpath(value);},selection:value=>{assert.equal(value.thinkingLevel,'high');},message:model=>{assert.equal(model?.modelId,'faux-1');}});
-  const receipt=await forkAndAdmit(harness,parent,parent,at,input,async child=>{
-    validated++;const agent=await child.agent(context);assert.equal(agent.cwd,await realpath(childDir));assert.equal(agent.thinkingLevel,'high');
+  const receipt=await forkAndAdmit(harness,parent,parent,at,input,async (tx,id)=>{
+    validated++;const agent=await tx.doc(AgentDoc,id);assert.equal(agent.cwd,await realpath(childDir));assert.equal(agent.thinkingLevel,'high');
   },undefined,apply);
   const child=await harness.conversation(Number(receipt.conversationId) as Conversation['id'],context);assert.ok(child);
   assert.equal((await parent.agent(context)).cwd,dir);assert.equal((await parent.agent(context)).thinkingLevel,'off');
@@ -60,7 +60,7 @@ test('retry after physical fork but before admission retains original child sett
   const apply=branchSettings(input,{cwd:async value=>{count++;return value;},selection:()=>{},message:()=>{}});
   await assert.rejects(forkAndAdmit(harness,parent,parent,at,input,async()=>{throw new Error('admission unavailable');},undefined,apply),/admission unavailable/);
   assert.equal(count,1);
-  const receipt=await forkAndAdmit(harness,parent,parent,at,input,async child=>{assert.equal((await child.agent(context)).cwd,childDir);},undefined,async()=>{throw new Error('must not initialize twice');});
+  const receipt=await forkAndAdmit(harness,parent,parent,at,input,async (tx,id)=>{assert.equal((await tx.doc(AgentDoc,id)).cwd,childDir);},undefined,async()=>{throw new Error('must not initialize twice');});
   assert.equal(count,1);assert.equal(await completedFork(harness,parent,String(parent.id),String(at),input,receipt.conversationId),true);
   const child=await harness.conversation(Number(receipt.conversationId) as Conversation['id'],context);await child!.waitForIdle(context);
  }finally{await opened.harness.close(context);await opened.closeClaude();await rm(dir,{recursive:true,force:true});}

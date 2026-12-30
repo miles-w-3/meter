@@ -508,6 +508,14 @@ async function changeSelection(conversation: Conversation, input: z.infer<typeof
   }, context);
 }
 
+// Use the admission transaction: a separate snapshot can queue behind this commit.
+function validateMessageAdmission(images?: ImageAttachment[]): ConversationInit {
+  return async (tx, id) => {
+    const agent = await tx.doc(AgentDoc, id);
+    checkMessage(agent.model, images);
+  };
+}
+
 function checkMessage(selected: { provider: string; modelId: string } | undefined, images?: ImageAttachment[]) {
   if (!selected) throw new Problem(409, "model_unconfigured", "Set a default model and create a new conversation");
   const model = models.getModel(selected.provider, selected.modelId);
@@ -1104,9 +1112,7 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       }
       return forkAndAdmit(harness, attached, parent, at, {
         requestId: input.requestId, mode: "prompt", content: input.content, images: input.images, cwd: input.cwd, selection: input.selection,
-      }, async fork => {
-        checkMessage((await fork.agent(context)).model, input.images);
-      }, g ? (tx, id) => activate(tx, g.project, forkPath[1], id, {
+      }, validateMessageAdmission(input.images), g ? (tx, id) => activate(tx, g.project, forkPath[1], id, {
         request: input.requestId, parent: input.parentConversationId, at: input.at,
       }) : workerInit(project), async (tx, id) => {
         await branchSettings(input,{cwd:canonicalCwd,selection:validateSelection,message:checkMessage})(tx,id);
@@ -1252,13 +1258,10 @@ async function route(req: IncomingMessage, res: ServerResponse) {
       const input = await parseBody(req, submitInput, 11_300_000);
       const submissionId = await withSessionGate(() => control(match[1], async () => {
         writable(match[1]);
-        const agent = await conversation.agent(context);
         const finish = titles.reserve(match[1]);
         let accepted = false;
         try {
-          const receipt = await admit(conversation, input, async () => {
-            checkMessage(agent.model, input.images);
-          });
+          const receipt = await admit(conversation, input, validateMessageAdmission(input.images));
           accepted = true;
           return receipt;
         } finally {

@@ -314,14 +314,14 @@ function userImages(block: {type: string; mimeType?: string; data?: string}): Im
   return [{data: block.data, mimeType: block.mimeType}];
 }
 
-export async function admit(conversation: Conversation, input: z.infer<typeof submitInput>, validate?: () => Promise<void>, onAdmit?: ConversationInit) {
+export async function admit(conversation: Conversation, input: z.infer<typeof submitInput>, validate?: ConversationInit, onAdmit?: ConversationInit) {
   const fingerprint = createHash("sha256").update(JSON.stringify(
     input.images?.length ? [input.mode, input.content, input.images] : [input.mode, input.content]
   )).digest("hex");
   return conversation.commit(async (tx) => {
     const receipt = await tx.doc(receipts, conversation.id, input.requestId, input.requestId);
     return admitWithReceipt(fingerprint,receipt.fingerprint,receipt.submissionId || undefined,async () => {
-      await validate?.();
+      await validate?.(tx, conversation.id);
       await onAdmit?.(tx, conversation.id);
       const submission = await conversation.submit(tx, {
         type: "input", requestId: input.requestId,
@@ -374,7 +374,7 @@ class ExistingFork extends Error {
 }
 
 /** Retry-safe physical fork and admission. Caller validates tree/path membership. */
-export async function forkAndAdmit(harness: DurableHarness, attached: Conversation, parent: Conversation, at: EntryId, input: z.infer<typeof submitInput> & ForkSettings, validate?: (fork:Conversation) => Promise<void>, onAdmit?: ConversationInit, onFork?: ConversationInit) {
+export async function forkAndAdmit(harness: DurableHarness, attached: Conversation, parent: Conversation, at: EntryId, input: z.infer<typeof submitInput> & ForkSettings, validate?: ConversationInit, onAdmit?: ConversationInit, onFork?: ConversationInit) {
   if (input.mode !== "prompt") throw new Error("Fork input must be a prompt");
   const fingerprint = forkFingerprint(String(attached.id), String(parent.id), String(at), input);
   let fork: Conversation;
@@ -402,7 +402,7 @@ export async function forkAndAdmit(harness: DurableHarness, attached: Conversati
     fork = restored;
   }
   if (process.env.PI_CRASH_POINT === "fork-created") process.kill(process.pid, "SIGKILL");
-  const submissionId = await admit(fork, input, validate ? () => validate(fork) : undefined, onAdmit);
+  const submissionId = await admit(fork, input, validate, onAdmit);
   if (process.env.PI_CRASH_POINT === "fork-admitted") process.kill(process.pid, "SIGKILL");
   return { conversationId: String(fork.id), submissionId };
 }
